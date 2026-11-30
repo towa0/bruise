@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BlackHoleObservation, BlackHoleVerdict } from '../../src/core/index.js';
 import { classifyBlackHole, hasDeadline } from '../../src/verdict/index.js';
+import { FAILURE_KINDS, failureOf } from '../helpers/failure-evidence.js';
 
 const base: BlackHoleObservation = {
   metadataCaptured: true,
@@ -11,9 +12,22 @@ const base: BlackHoleObservation = {
   firedMechanism: null,
   abortKind: null,
   testOutcome: 'passed',
-  errorEscaped: false,
+  failure: null,
+  attempts: 1,
+  abortedAttempts: 0,
+  heldAtWindowEnd: 0,
   deadlineHit: false,
   faultWindowMs: 2000,
+};
+
+const TIMEOUT_ERROR = 'TimeoutError: The operation was aborted due to timeout';
+const timedOut: Partial<BlackHoleObservation> = {
+  signalAttached: true,
+  signalDeadlineMs: 100,
+  requestState: 'aborted',
+  firedMechanism: 'signal',
+  abortKind: 'timeout',
+  abortedAttempts: 1,
 };
 
 type Row = [string, Partial<BlackHoleObservation>, Partial<BlackHoleVerdict>];
@@ -35,14 +49,105 @@ const rows: Row[] = [
     { verdict: 'handled-timeout', findingKind: null, abortKind: 'abort', deadlineMs: null },
   ],
   [
-    'signal fired, test failed',
-    { signalAttached: true, requestState: 'aborted', firedMechanism: 'signal', abortKind: 'timeout', testOutcome: 'failed' },
-    { verdict: 'timeout-mishandled', findingKind: 'abort-mishandled', firedMechanism: 'signal' },
+    'signal fired, the abort error failed the test',
+    { ...timedOut, testOutcome: 'failed', failure: failureOf('fault-escaped', TIMEOUT_ERROR) },
+    {
+      verdict: 'timeout-mishandled',
+      findingKind: 'abort-mishandled',
+      firedMechanism: 'signal',
+      reason: `the abort error escaped the code and failed the test: ${TIMEOUT_ERROR}`,
+    },
   ],
   [
-    'socket timeout fired, test passed but an error escaped',
-    { socketTimeoutMs: 50, requestState: 'aborted', firedMechanism: 'socket-timeout', abortKind: 'timeout', errorEscaped: true },
-    { verdict: 'timeout-mishandled', findingKind: 'abort-mishandled', firedMechanism: 'socket-timeout' },
+    'socket timeout fired, test passed but the abort error escaped unhandled',
+    {
+      socketTimeoutMs: 50,
+      requestState: 'aborted',
+      firedMechanism: 'socket-timeout',
+      abortKind: 'timeout',
+      abortedAttempts: 1,
+      failure: failureOf('fault-escaped', 'Error: socket hang up', { via: 'unhandled' }),
+    },
+    {
+      verdict: 'timeout-mishandled',
+      findingKind: 'abort-mishandled',
+      firedMechanism: 'socket-timeout',
+      reason: 'the abort error escaped as an unhandled rejection or error event: Error: socket hang up',
+    },
+  ],
+  [
+    'signal fired, the code raised its own error from the abort',
+    { ...timedOut, testOutcome: 'failed', failure: failureOf('raised-by-project', 'Error: rate request failed') },
+    {
+      verdict: 'handled-timeout',
+      findingKind: null,
+      reason: 'the abort error did not escape; the code raised its own error at src/rates.ts:7: Error: rate request failed',
+    },
+  ],
+  [
+    'signal fired, the code returned a fallback the test rejected',
+    { ...timedOut, testOutcome: 'failed', failure: failureOf('raised-by-test', 'AssertionError: expected 1 to be 1.5') },
+    {
+      verdict: 'handled-timeout',
+      findingKind: null,
+      reason: 'the abort error did not escape; the test failed on its own check: AssertionError: expected 1 to be 1.5',
+    },
+  ],
+  [
+    'signal fired, the test failed on an error that cannot be attributed',
+    { ...timedOut, testOutcome: 'failed', failure: failureOf('unattributed', 'Error: Test timed out in 5000ms.') },
+    {
+      verdict: 'inconclusive',
+      findingKind: null,
+      reason: 'the test failed on an error that is neither the abort error nor raised by project or test code: Error: Test timed out in 5000ms.',
+    },
+  ],
+  [
+    'signal fired, the test failed without a recorded error',
+    { ...timedOut, testOutcome: 'failed' },
+    { verdict: 'inconclusive', findingKind: null, reason: 'the test failed, but bruise recorded no error that failed it' },
+  ],
+  [
+    'the timeout fired on every retry and the code gave up with its own error inside the fault window',
+    {
+      ...timedOut,
+      attempts: 3,
+      abortedAttempts: 3,
+      testOutcome: 'failed',
+      failure: failureOf('raised-by-project', 'Error: failed after 3 attempts'),
+    },
+    {
+      verdict: 'handled-timeout',
+      findingKind: null,
+      reason: 'the abort error did not escape after 3 attempts; the code raised its own error at src/rates.ts:7: Error: failed after 3 attempts',
+    },
+  ],
+  [
+    'the timeout fired, but the fault window ended while the code still had a retry held',
+    {
+      ...timedOut,
+      attempts: 2,
+      heldAtWindowEnd: 1,
+      testOutcome: 'failed',
+      failure: failureOf('unattributed', 'BruiseBlackHoleReleased: bruise released a black-holed request'),
+    },
+    {
+      verdict: 'inconclusive',
+      findingKind: null,
+      reason:
+        'the fault window (2000 ms) ended while the code was still working: 1 request to the site was aborted by its own timeout and 1 was still held; not observed',
+    },
+  ],
+  [
+    'a retry held at the end of the fault window after earlier attempts timed out',
+    { signalAttached: true, signalDeadlineMs: 300, deadlineHit: true, attempts: 3, abortedAttempts: 2, heldAtWindowEnd: 1, testOutcome: 'failed' },
+    {
+      verdict: 'inconclusive',
+      findingKind: null,
+      deadlineMs: 300,
+      reason:
+        'the fault window (2000 ms) ended while the code was still working: 2 requests to the site were aborted by its own timeout and 1 was still held; not observed',
+    },
   ],
   [
     'no signal, no socket timeout, deadline hit',
@@ -110,8 +215,15 @@ const rows: Row[] = [
     { verdict: 'handled-timeout', findingKind: null, firedMechanism: 'manual-destroy', deadlineMs: null },
   ],
   [
-    'manual destroy, test failed',
-    { requestState: 'aborted', firedMechanism: 'manual-destroy', abortKind: 'abort', testOutcome: 'failed' },
+    'manual destroy, the abort error failed the test',
+    {
+      requestState: 'aborted',
+      firedMechanism: 'manual-destroy',
+      abortKind: 'abort',
+      abortedAttempts: 1,
+      testOutcome: 'failed',
+      failure: failureOf('fault-escaped', 'Error: socket hang up'),
+    },
     { verdict: 'timeout-mishandled', findingKind: 'abort-mishandled', firedMechanism: 'manual-destroy' },
   ],
   [
@@ -177,13 +289,14 @@ describe('black hole verdict table', () => {
     for (const socketTimeoutMs of [null, 50]) {
       for (const signalAttached of [true, false, null]) {
         for (const testOutcome of ['passed', 'failed'] as const) {
-          for (const errorEscaped of [true, false]) {
+          for (const kind of FAILURE_KINDS) {
             const aborted = {
               ...base,
               socketTimeoutMs,
               signalAttached,
               testOutcome,
-              errorEscaped,
+              failure: kind === null ? null : failureOf(kind, 'Error: x'),
+              abortedAttempts: 1,
               requestState: 'aborted' as const,
             };
             const bySocket = classifyBlackHole({ ...aborted, firedMechanism: 'socket-timeout', abortKind: 'timeout' });
@@ -193,6 +306,24 @@ describe('black hole verdict table', () => {
           }
         }
       }
+    }
+  });
+
+  it('never makes an aborted request a finding unless the abort error escaped', () => {
+    for (const kind of FAILURE_KINDS) {
+      for (const testOutcome of ['passed', 'failed'] as const) {
+        const failure = kind === null ? null : failureOf(kind, 'Error: x');
+        const { findingKind } = classifyBlackHole({ ...base, ...timedOut, testOutcome, failure });
+        expect(findingKind, `${String(kind)} ${testOutcome}`).toBe(kind === 'fault-escaped' ? 'abort-mishandled' : null);
+      }
+    }
+  });
+
+  it('never makes an aborted request a finding while the code was still working at the end of the fault window', () => {
+    for (const kind of FAILURE_KINDS) {
+      const failure = kind === null ? null : failureOf(kind, 'Error: x');
+      const result = classifyBlackHole({ ...base, ...timedOut, attempts: 2, heldAtWindowEnd: 1, testOutcome: 'failed', failure });
+      expect(result.verdict, String(kind)).toBe('inconclusive');
     }
   });
 

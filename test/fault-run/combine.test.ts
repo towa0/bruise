@@ -28,11 +28,24 @@ const handled: BlackHoleObservation = {
   firedMechanism: 'signal',
   abortKind: 'timeout',
   testOutcome: 'passed',
-  errorEscaped: false,
+  failure: null,
+  attempts: 1,
+  abortedAttempts: 1,
+  heldAtWindowEnd: 0,
   deadlineHit: false,
   faultWindowMs: 2000,
 };
-const mishandled: BlackHoleObservation = { ...handled, testOutcome: 'failed' };
+const ASSERTION = 'AssertionError: expected 1 to be 1.5';
+const mishandled: BlackHoleObservation = {
+  ...handled,
+  testOutcome: 'failed',
+  failure: { kind: 'fault-escaped', via: 'test', error: 'TimeoutError: The operation was aborted due to timeout', raisedAt: null },
+};
+const fellBack: BlackHoleObservation = {
+  ...handled,
+  testOutcome: 'failed',
+  failure: { kind: 'raised-by-test', via: 'test', error: ASSERTION, raisedAt: null },
+};
 const pending: BlackHoleObservation = {
   ...handled,
   signalAttached: false,
@@ -40,6 +53,7 @@ const pending: BlackHoleObservation = {
   requestState: 'pending',
   firedMechanism: null,
   abortKind: null,
+  abortedAttempts: 0,
 };
 const hang: BlackHoleObservation = { ...pending, deadlineHit: true, testOutcome: 'failed' };
 const longTimeout: BlackHoleObservation = { ...hang, signalAttached: true, signalDeadlineMs: 60_000 };
@@ -93,6 +107,22 @@ describe('combineSite', () => {
 
   it('is handled only when every observation of every test is handled', () => {
     expect(combineSite(site, [ran([handled, handled]), ran([handled])]).verdict).toBe('handled-timeout');
+  });
+
+  it('keeps the evidence of a handled verdict that every test shares', () => {
+    expect(combineSite(site, [ran([handled]), ran([handled])]).reason).toBe("the code's own timeout fired and the test passed");
+    expect(combineSite(site, [ran([fellBack])]).reason).toBe(`the abort error did not escape; the test failed on its own check: ${ASSERTION}`);
+  });
+
+  it('says what each test showed when the handled evidence differs, without claiming every test passed', () => {
+    const passed = ran([handled]);
+    const failedOwnCheck = ran([fellBack]);
+    const result = combineSite(site, [passed, failedOwnCheck]);
+    expect(result).toMatchObject({
+      verdict: 'handled-timeout',
+      findingKind: null,
+      reason: `no test saw the abort error escape; "${passed.test.name}" passed, "${failedOwnCheck.test.name}" failed its own check`,
+    });
   });
 
   it('reports the most severe finding across tests', () => {
@@ -158,14 +188,22 @@ describe('combineSite for a fault that answers at once', () => {
     expect(inconclusiveSite(site, 'why', 'connection-refused').kind).toBe('connection-refused');
   });
 
-  it('is handled when every test handled the fault', () => {
-    const result = combineSite(site, [injected(refusedHandled), injected(refusedCaught)], 'connection-refused');
+  it('is handled when every test handled the fault, saying what each test showed', () => {
+    const passed = injected(refusedHandled);
+    const failedOwnCheck = injected(refusedCaught);
+    const threw = injected({
+      ...refusedHandled,
+      testOutcome: 'failed',
+      failure: { kind: 'raised-by-project', via: 'test', error: 'Error: rate request failed', raisedAt: 'src/a.ts:7' },
+    });
+    const result = combineSite(site, [passed, failedOwnCheck, threw], 'connection-refused');
     expect(result).toMatchObject({
       verdict: 'refusal-handled',
       findingKind: null,
       reason:
-        'every test handled the refused connection: the caller handled the refused connection and the test passed; ' +
-        'the refused connection did not escape; the test failed on its own check: AssertionError: expected 1 to be 1.5',
+        "no test saw the refused connection's error escape; " +
+        `"${passed.test.name}" passed, "${failedOwnCheck.test.name}" failed its own check, ` +
+        `"${threw.test.name}" failed on the code's own error raised at src/a.ts:7`,
     });
     expect(result.tests[0]?.injected?.verdict.verdict).toBe('refusal-handled');
   });

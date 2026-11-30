@@ -1,6 +1,7 @@
 import {
   firstErrorLine,
   otherCallers,
+  type FailureEvidence,
   type FaultKind,
   type InjectedObservation,
   type InjectedVerdict,
@@ -161,8 +162,6 @@ function callersOf(entry: CallSiteResult): { reachedFrom: string[]; notFaultedFr
 }
 
 const BLACK_HOLE_SUMMARIES: Readonly<Record<string, string>> = {
-  'handled-timeout': 'timeout fired, test passed',
-  'timeout-mishandled': 'timeout fired, then the test failed or an error escaped',
   hang: 'no timeout of its own',
   detached: 'test passed with the request still pending',
 };
@@ -170,7 +169,10 @@ const BLACK_HOLE_SUMMARIES: Readonly<Record<string, string>> = {
 function injectedSummary(observation: InjectedObservation, verdict: InjectedVerdict): string {
   if (verdict.verdict === 'status-ignored') return 'body read before the status';
   if (!observation.errorReachedCaller) return 'no error listener';
-  const { failure } = observation;
+  return failureSummary(observation.failure);
+}
+
+function failureSummary(failure: FailureEvidence | null): string {
   if (failure === null) return 'test passed';
   if (failure.kind === 'fault-escaped') return `escaped: ${failure.error}`;
   if (failure.kind === 'raised-by-project') return `threw at ${failure.raisedAt ?? 'project code'}`;
@@ -179,10 +181,12 @@ function injectedSummary(observation: InjectedObservation, verdict: InjectedVerd
 }
 
 function summaryOf(entry: CallSiteResult): string {
-  if (entry.kind === 'blackhole') return BLACK_HOLE_SUMMARIES[entry.verdict] ?? entry.reason;
-  const shown = entry.tests.flatMap(({ injected }) =>
-    injected === null || injected.verdict.verdict !== entry.verdict ? [] : [injectedSummary(injected.observation, injected.verdict)],
-  );
+  const fixed = entry.kind === 'blackhole' ? BLACK_HOLE_SUMMARIES[entry.verdict] : undefined;
+  if (fixed !== undefined) return fixed;
+  const shown = entry.tests.flatMap(({ observations, injected }) => [
+    ...observations.filter(({ verdict }) => verdict.verdict === entry.verdict).map(({ observation }) => failureSummary(observation.failure)),
+    ...(injected === null || injected.verdict.verdict !== entry.verdict ? [] : [injectedSummary(injected.observation, injected.verdict)]),
+  ]);
   return shown.length === 0 ? entry.reason : [...new Set(shown)].join('; ');
 }
 

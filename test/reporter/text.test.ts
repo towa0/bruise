@@ -13,7 +13,7 @@ const handledSites = [
     verdict: 'refusal-handled',
     summary: 'test failed its own check',
   }),
-  faultSite({ file: 'src/a.ts', line: 3, column: 9, functionName: null, faultKind: 'blackhole', verdict: 'handled-timeout', summary: 'timeout fired, test passed' }),
+  faultSite({ file: 'src/a.ts', line: 3, column: 9, functionName: null, faultKind: 'blackhole', verdict: 'handled-timeout', summary: 'test passed' }),
 ];
 
 const PRINTABLE = /^[\n\x20-\x7e]*$/;
@@ -83,7 +83,7 @@ describe('text report', () => {
         'Handled (3):',
         '  src/clients/profile.ts:7:26 in fetchProfile, http-500: status-checked, threw at src/clients/profile.ts:9',
         '  src/clients/inventory.ts:7:28 in checkStock, connection-refused: refusal-handled, test failed its own check',
-        '  src/a.ts:3:9, blackhole: handled-timeout, timeout fired, test passed',
+        '  src/a.ts:3:9, blackhole: handled-timeout, test passed',
       ].join('\n'),
     );
     expect(text).not.toContain('status-ignored, body read');

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BASELINE_FILE, serializeBaseline, SourceStatements } from '../../src/baseline/index.js';
-import { PRESETS, type InjectedObservation } from '../../src/core/index.js';
+import { PRESETS, type BlackHoleObservation, type InjectedObservation } from '../../src/core/index.js';
 import type { FaultRunRequest } from '../../src/fault-run/index.js';
 import {
   exitCodeOf,
@@ -15,7 +15,7 @@ import {
 import { renderText } from '../../src/reporter/index.js';
 import type { MutationRequest } from '../../src/stryker-adapter/index.js';
 import { readTimings } from '../../src/timings/index.js';
-import { classifyInjected } from '../../src/verdict/index.js';
+import { classifyBlackHole, classifyInjected } from '../../src/verdict/index.js';
 import type { ProgressEvent } from '../../src/progress/events.js';
 import { batch, faultRun, mutant, mutationResult, site, siteResult } from '../helpers/run-fixtures.js';
 import { createTempRepo, type TempRepo } from '../helpers/temp-repo.js';
@@ -689,13 +689,32 @@ describe('fault kinds', () => {
       jsonParsed: true,
       failure: { kind: 'raised-by-test', via: 'test', error: 'AssertionError: expected null to be 1', raisedAt: null },
     };
+    const fellBack: BlackHoleObservation = {
+      metadataCaptured: true,
+      signalAttached: true,
+      signalDeadlineMs: 100,
+      socketTimeoutMs: null,
+      requestState: 'aborted',
+      firedMechanism: 'signal',
+      abortKind: 'timeout',
+      testOutcome: 'failed',
+      failure: caught.failure,
+      attempts: 1,
+      abortedAttempts: 1,
+      heldAtWindowEnd: 0,
+      deadlineHit: false,
+      faultWindowMs: 2000,
+    };
+    const heldWith = (observation: BlackHoleObservation) => [
+      { test, observations: [{ observation, verdict: classifyBlackHole(observation) }], injected: null, problem: null },
+    ];
     const later = site({ key: 'src/a.ts:9:1', line: 9, column: 1 });
     const run = harness(repo, {
       runFaults: () =>
         Promise.resolve(
           faultRun({
             results: [
-              siteResult({ site: later, verdict: 'handled-timeout' }),
+              siteResult({ site: later, verdict: 'handled-timeout', tests: heldWith(fellBack) }),
               siteResult({ site: later, kind: 'malformed-json', verdict: 'parse-handled', reason: 'caught', tests: ranWith(caught) }),
               siteResult({ verdict: 'inconclusive', reason: 'the test did not reach the call site under the fault' }),
               siteResult({ kind: 'http-500', verdict: 'status-checked', reason: 'checked', tests: ranWith(checked) }),
@@ -714,7 +733,7 @@ describe('fault kinds', () => {
     expect(result.faultSites.map((entry) => [entry.line, entry.faultKind, entry.verdict, entry.outcome, entry.findingKind, entry.summary])).toEqual([
       [5, 'http-500', 'status-checked', 'handled', null, 'threw at src/a.ts:7'],
       [5, 'connection-refused', 'refusal-mishandled', 'finding', 'refusal-mishandled', 'escaped: TypeError: fetch failed'],
-      [9, 'blackhole', 'handled-timeout', 'handled', null, 'timeout fired, test passed'],
+      [9, 'blackhole', 'handled-timeout', 'handled', null, 'test failed its own check'],
       [9, 'malformed-json', 'parse-handled', 'handled', null, 'test failed its own check'],
     ]);
     expect(result.faultSites[0]).toEqual({

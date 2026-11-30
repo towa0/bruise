@@ -24,6 +24,11 @@ function raisedBy(error: object, targetRoot: string): Raised {
   return isTestFile(file) ? { origin: 'test', at: null } : { origin: 'project', at: `${file}:${frame.line}` };
 }
 
+/** Whether project source, not a test, a dependency or the runtime, raised the error, judged by the first file frame of its stack. */
+export function raisedInProject(error: object, targetRoot: string): boolean {
+  return raisedBy(error, targetRoot).origin === 'project';
+}
+
 export function errorLine(error: unknown): string {
   const { name, message } = typeof error === 'object' && error !== null ? (error as { name?: unknown; message?: unknown }) : {};
   const text = typeof message === 'string' ? `${typeof name === 'string' ? name : 'Error'}: ${message}` : String(error);

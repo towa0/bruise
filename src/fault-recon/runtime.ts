@@ -5,12 +5,13 @@ import path from 'node:path';
 import { threadId } from 'node:worker_threads';
 import { realClearTimeout, realNow, realSetTimeout } from '../core/clock.js';
 import type { FailureEvidence, TestOutcome } from '../core/types.js';
-import type { RequestObservation } from '../fault-injector/blackhole.js';
+import { isSentinel, type RequestObservation } from '../fault-injector/blackhole.js';
 import { installCallCapture, type CallMetadata } from '../fault-injector/call-capture.js';
 import { installBlackHole } from '../fault-injector/interception.js';
 import { parseStack, targetsSite } from './call-site.js';
 import { createPatchGuard, patchedSince, testEnvironmentName } from './conflicts.js';
-import { startInjection } from './inject-session.js';
+import { raisedInProject, traceFailure } from './failure.js';
+import { startInjection, type LateEscape } from './inject-session.js';
 import type { FaultMode, HeldObservation, InjectedCall, RuntimeConfig, RuntimeEvent } from './protocol.js';
 
 export interface RunnerTask {
@@ -86,8 +87,19 @@ function startRecon(write: Write): Session {
 interface RunningBody {
   readonly calls: CallMetadata[];
   targetedCalls: number;
-  frozen: HeldObservation[] | null;
+  /** The observations and the call count when the fault window ended with a request still held. */
+  frozen: { readonly observations: HeldObservation[]; readonly targetedCalls: number } | null;
   timer: ReturnType<typeof setTimeout> | null;
+  escaped: FailureEvidence | null;
+}
+
+function leadsTo(error: object, target: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH && typeof current === 'object' && current !== null; depth += 1) {
+    if (current === target) return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
 }
 
 function toHeld(observation: RequestObservation, atDeadline: boolean): HeldObservation {
@@ -106,11 +118,15 @@ function toHeld(observation: RequestObservation, atDeadline: boolean): HeldObser
 
 const HOLD_GRACE_MS = 500;
 const HOLD_POLL_MS = 5;
+const MAX_CAUSE_DEPTH = 5;
 
-function startFault(mode: FaultMode): Session {
+function startFault(mode: FaultMode, onLateEscape: LateEscape): Session {
   const selected = new Set(mode.testIds);
   const running = new Map<TestBody, RunningBody>();
   const owners = new WeakMap<CallMetadata, TestBody>();
+  // The errors the code's own timeout or abort produced, by the body that made the request.
+  const abortErrors = new WeakMap<object, TestBody>();
+  const isAbortError = (value: object): boolean => abortErrors.has(value);
 
   const interception = installBlackHole(['fetch', 'client-request'], {
     onCall(metadata) {
@@ -125,6 +141,35 @@ function startFault(mode: FaultMode): Session {
     shouldHold: (metadata) => metadata !== null && owners.has(metadata),
   });
 
+  /**
+   * The signal's reason, which fetch rejects with and an http request carries as the cause of its AbortError,
+   * and what an aborted http request emitted; an error project code raised and passed to destroy() is its own.
+   */
+  function recordAbortErrors(): void {
+    for (const observation of interception.blackHole.observations) {
+      const owner = observation.metadata === null ? undefined : owners.get(observation.metadata);
+      if (owner === undefined || observation.outcome !== 'aborted') continue;
+      const signal = observation.metadata?.signal;
+      const reason: unknown = signal?.aborted === true ? signal.reason : undefined;
+      for (const error of [reason, observation.rawError, ...observation.emittedErrors]) {
+        if (typeof error !== 'object' || error === null || isSentinel(error) || abortErrors.has(error)) continue;
+        if (error === reason || leadsTo(error, reason) || !raisedInProject(error, mode.targetRoot)) abortErrors.set(error, owner);
+      }
+    }
+  }
+
+  function onUnhandled(reason: unknown): void {
+    recordAbortErrors();
+    const { evidence, faultError } = traceFailure(reason, 'unhandled', mode.targetRoot, isAbortError);
+    const owner = faultError === null ? undefined : abortErrors.get(faultError);
+    if (owner === undefined) return;
+    const active = running.get(owner);
+    if (active === undefined) onLateEscape(owner, evidence);
+    else active.escaped ??= evidence;
+  }
+  process.on('unhandledRejection', onUnhandled);
+  process.on('uncaughtExceptionMonitor', onUnhandled);
+
   function snapshot(current: TestBody, atDeadline: boolean): HeldObservation[] {
     return interception.blackHole.observations
       .filter(({ metadata }) => metadata !== null && owners.get(metadata) === current)
@@ -134,16 +179,16 @@ function startFault(mode: FaultMode): Session {
   return {
     includes: (task) => selected.has(task.id),
     begin(current) {
-      const active: RunningBody = { calls: [], targetedCalls: 0, frozen: null, timer: null };
+      const active: RunningBody = { calls: [], targetedCalls: 0, frozen: null, timer: null, escaped: null };
       running.set(current, active);
       active.timer = realSetTimeout(() => {
         const atDeadline = snapshot(current, true);
         if (!atDeadline.some((observation) => observation.deadlineHit)) return;
-        active.frozen = atDeadline;
+        active.frozen = { observations: atDeadline, targetedCalls: active.targetedCalls };
         interception.blackHole.release();
       }, mode.deadlineMs);
     },
-    async end(current) {
+    async end(current, ending: BodyEnding) {
       const active = running.get(current);
       if (active === undefined) return { targetedCalls: 0, observations: [] };
       running.delete(current);
@@ -153,13 +198,21 @@ function startFault(mode: FaultMode): Session {
         await new Promise((resolve) => realSetTimeout(resolve, HOLD_POLL_MS));
       }
       if (active.timer !== null) realClearTimeout(active.timer);
-      const observations = active.frozen ?? snapshot(current, false);
+      const observations = active.frozen?.observations ?? snapshot(current, false);
+      recordAbortErrors();
       interception.blackHole.release();
       // Client pools reconnect later in the async context of these calls; holding them past the body would black-hole whoever reuses the connection.
       for (const metadata of active.calls) owners.delete(metadata);
-      return { targetedCalls: active.targetedCalls, observations };
+      const thrown = ending.threw ? traceFailure(ending.error, 'test', mode.targetRoot, isAbortError).evidence : null;
+      // Calls made after the fault window ended are not part of what was observed.
+      const targetedCalls = active.frozen?.targetedCalls ?? active.targetedCalls;
+      return { targetedCalls, observations, failure: active.escaped ?? thrown };
     },
-    dispose: () => interception.dispose(),
+    dispose() {
+      process.off('unhandledRejection', onUnhandled);
+      process.off('uncaughtExceptionMonitor', onUnhandled);
+      interception.dispose();
+    },
   };
 }
 
@@ -173,16 +226,13 @@ export function startRuntime(hooks: RuntimeHooks, config: RuntimeConfig): void {
   }
 
   const { mode } = config;
+  const lateEscape: LateEscape = (owner, failure) => write({ type: 'escaped', testId: owner.testId, failure });
   const session =
     mode.kind === 'recon'
       ? startRecon(write)
       : mode.faultKind === 'blackhole'
-        ? startFault(mode)
-        : startInjection(
-            mode,
-            () => body.getStore(),
-            (owner, failure) => write({ type: 'escaped', testId: owner.testId, failure }),
-          );
+        ? startFault(mode, lateEscape)
+        : startInjection(mode, () => body.getStore(), lateEscape);
   const guard = createPatchGuard(config.pristine);
 
   async function runBody(current: TestBody, fn: () => unknown): Promise<unknown> {

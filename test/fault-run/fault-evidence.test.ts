@@ -8,7 +8,7 @@ import { combineSite } from '../../src/fault-run/combine.js';
 import { discoverCallSites } from '../../src/fault-run/discover.js';
 import { runFaultedSite } from '../../src/fault-run/faulted.js';
 import type { CallSite, CallSiteResult, Discovery } from '../../src/fault-run/types.js';
-import { addEvidenceModule } from '../helpers/fault-fixtures.js';
+import { addAbortModule, addEvidenceModule } from '../helpers/fault-fixtures.js';
 import { createSampleApp, type SampleApp } from '../helpers/sample-app.js';
 
 const TIMEOUT_MS = 60_000;
@@ -24,6 +24,7 @@ beforeAll(async () => {
   pristine = await pristineFingerprints();
   app = createSampleApp();
   addEvidenceModule(app);
+  addAbortModule(app);
   const scope = await scopeDiff({ repoRoot: app.dir, mode: 'enclosing-functions' });
   ranges = scope.ranges;
   discovery = await discoverCallSites({ targetRoot: app.dir, configFile: path.join(app.dir, 'vitest.config.ts'), ranges, vitestNode, pristine });
@@ -31,14 +32,14 @@ beforeAll(async () => {
 
 afterAll(() => app.cleanup());
 
-function siteOf(functionName: string): CallSite {
-  const site = discovery.sites.find((entry) => entry.file === 'src/evidence.ts' && entry.functionName === functionName);
+function siteOf(functionName: string, file: string): CallSite {
+  const site = discovery.sites.find((entry) => entry.file === file && entry.functionName === functionName);
   if (site === undefined) throw new Error(`no call site in ${functionName}`);
   return site;
 }
 
-async function fault(functionName: string, kind: FaultKind): Promise<CallSiteResult> {
-  const site = siteOf(functionName);
+async function fault(functionName: string, kind: FaultKind, file = 'src/evidence.ts'): Promise<CallSiteResult> {
+  const site = siteOf(functionName, file);
   const run = await runFaultedSite({
     targetRoot: app.dir,
     configFile: path.join(app.dir, 'vitest.config.ts'),
@@ -53,8 +54,8 @@ async function fault(functionName: string, kind: FaultKind): Promise<CallSiteRes
   return combineSite(site, run.tests, kind);
 }
 
-function raisedAt(snippet: string): string {
-  return `src/evidence.ts:${app.lineOf('src/evidence.ts', snippet)}`;
+function raisedAt(snippet: string, file = 'src/evidence.ts'): string {
+  return `${file}:${app.lineOf(file, snippet)}`;
 }
 
 describe('fault verdicts follow what the code did with the fault, not whether the happy-path test passed', () => {
@@ -139,6 +140,90 @@ describe('fault verdicts follow what the code did with the fault, not whether th
     async (functionName) => {
       const result = await fault(functionName, 'http-500');
       expect(result).toMatchObject({ verdict: 'status-ignored', findingKind: 'error-status-ignored' });
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe('black hole verdicts follow the abort error, not whether the happy-path test passed', () => {
+  const blackHole = (functionName: string): Promise<CallSiteResult> => fault(functionName, 'blackhole', 'src/abort.ts');
+
+  it(
+    'counts an abort the code caught and turned into its own error as handled',
+    async () => {
+      expect(await blackHole('clearRate')).toMatchObject({
+        verdict: 'handled-timeout',
+        findingKind: null,
+        reason: `the abort error did not escape; the code raised its own error at ${raisedAt('throw new Error(`rate request failed', 'src/abort.ts')}: Error: rate request failed: The operation was aborted due to timeout`,
+      });
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    'counts an abort caught with a default value as handled, naming the assertion the test failed on',
+    async () => {
+      expect(await blackHole('defaultRate')).toMatchObject({
+        verdict: 'handled-timeout',
+        findingKind: null,
+        reason: `the abort error did not escape; the test failed on its own check: ${ASSERTION}`,
+      });
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    'keeps an abort error that escapes a fetch a finding',
+    async () => {
+      expect(await blackHole('bareRate')).toMatchObject({
+        verdict: 'timeout-mishandled',
+        findingKind: 'abort-mishandled',
+        reason: 'the abort error escaped the code and failed the test: TimeoutError: The operation was aborted due to timeout',
+      });
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    'keeps an abort error that escapes an http request a finding, through its cause',
+    async () => {
+      expect(await blackHole('httpRate')).toMatchObject({
+        verdict: 'timeout-mishandled',
+        findingKind: 'abort-mishandled',
+        reason: 'the abort error escaped the code and failed the test: AbortError: The operation was aborted',
+      });
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    'keeps a call without a timeout of its own a hang',
+    async () => {
+      expect(await blackHole('openRate')).toMatchObject({ verdict: 'hang', findingKind: 'hang-no-timeout' });
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    'counts retries that give up with their own error inside the fault window as handled',
+    async () => {
+      expect(await blackHole('quickRetriedRate')).toMatchObject({
+        verdict: 'handled-timeout',
+        findingKind: null,
+        reason: `the abort error did not escape after 3 attempts; the code raised its own error at ${raisedAt("throw new Error('rate request failed after", 'src/abort.ts')}: Error: rate request failed after 3 attempts`,
+      });
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    'is inconclusive when the fault window ends while the code is still retrying',
+    async () => {
+      expect(await blackHole('slowRetriedRate')).toMatchObject({
+        verdict: 'inconclusive',
+        findingKind: null,
+        reason: `the fault window (${DEADLINE_MS} ms) ended while the code was still working: 1 request to the site was aborted by its own timeout and 1 was still held; not observed`,
+      });
     },
     TIMEOUT_MS,
   );

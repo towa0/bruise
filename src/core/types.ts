@@ -66,7 +66,14 @@ export interface BlackHoleObservation {
   readonly firedMechanism: DeadlineMechanism | null;
   readonly abortKind: AbortKind | null;
   readonly testOutcome: TestOutcome;
-  readonly errorEscaped: boolean;
+  /** Why the test failed, or the abort error that escaped unhandled; null when the test passed and no abort error escaped. */
+  readonly failure: FailureEvidence | null;
+  /** Requests the same test body made to the site under the black hole; more than one means the code tried again. */
+  readonly attempts: number;
+  /** How many of those the code's own timeout or abort ended. */
+  readonly abortedAttempts: number;
+  /** How many of those were still held when the fault window ended. */
+  readonly heldAtWindowEnd: number;
   readonly deadlineHit: boolean;
   /** How long the request was held before the test was released: the window in which a deadline of the code's own can be seen to fire. */
   readonly faultWindowMs: number;

@@ -81,6 +81,6 @@ export type RuntimeEvent =
       readonly injections?: readonly InjectedCall[];
       /** Whether the body parsed the malformed JSON body; absent unless the fault is malformed-json. */
       readonly jsonParsed?: boolean;
-      /** What failed the body, or the fault error that escaped it; absent in a recon or black hole run. */
+      /** What failed the body, or the fault error that escaped it; absent in a recon run. */
       readonly failure?: FailureEvidence | null;
     };

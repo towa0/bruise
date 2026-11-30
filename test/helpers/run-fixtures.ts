@@ -82,7 +82,7 @@ export function siteResult(overrides: Partial<CallSiteResult> = {}): CallSiteRes
     kind: 'blackhole',
     verdict: 'handled-timeout',
     findingKind: null,
-    reason: 'every held request was aborted and its test passed',
+    reason: "the code's own timeout fired and the test passed",
     tests: [{ test: { id: 't1', file: 'test/a.test.ts', name: 'loads' }, observations: [], injected: null, problem: null }],
     ...overrides,
   };

@@ -40,7 +40,7 @@ function recordOf(event: InjectedEvent, metadata: CallMetadata | null): Omit<Inj
 }
 
 /** Hears of a fault error that escaped unhandled after the body it belongs to had ended. */
-type LateEscape = (owner: TestBody, failure: FailureEvidence) => void;
+export type LateEscape = (owner: TestBody, failure: FailureEvidence) => void;
 
 // What JSON.parse throws on these bodies is the fault's own error, as much as a refusal is.
 const PARSED_BODIES: Readonly<Partial<Record<FaultMode['faultKind'], string>>> = {

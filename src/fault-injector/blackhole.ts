@@ -38,6 +38,8 @@ export interface RequestObservation {
   readonly firedMechanism: DeadlineMechanism | null;
   readonly abortKind: AbortKind | null;
   readonly rawError: unknown;
+  /** Errors an http request emitted after it was held, in order. */
+  readonly emittedErrors: readonly unknown[];
 }
 
 interface Settlement {
@@ -56,7 +58,17 @@ interface HeldRequest {
   readonly event: Pick<HttpRequestEvent, 'request' | 'controller' | 'initiator'>;
   readonly metadata: CallMetadata | null;
   settlement: Settlement;
+  readonly emittedErrors: unknown[];
   readonly settle: () => void;
+}
+
+// Wrapped on the instance so the request keeps its own listeners, and an error nobody listens for still throws.
+function recordEmittedErrors(request: http.ClientRequest, errors: unknown[]): void {
+  const emit = request.emit.bind(request);
+  request.emit = ((name: string | symbol, ...args: unknown[]): boolean => {
+    if (name === 'error') errors.push(args[0]);
+    return emit(name, ...args);
+  }) as typeof request.emit;
 }
 
 function isTimeoutReason(reason: unknown): boolean {
@@ -101,6 +113,7 @@ function observe(held: HeldRequest): RequestObservation {
     signalDeadlineMs: metadata?.signalDeadlineMs ?? null,
     socketTimeoutMs: socketTimeoutFor(event.initiator, metadata)?.ms ?? null,
     ...settlement,
+    emittedErrors: [...held.emittedErrors],
   };
 }
 
@@ -122,11 +135,13 @@ export class BlackHole {
       event,
       metadata: metadataFor(event.initiator),
       settlement: PENDING,
+      emittedErrors: [],
       settle: () => {
         this.#pending.delete(held);
         resolve();
       },
     };
+    if (event.initiator instanceof http.ClientRequest) recordEmittedErrors(event.initiator, held.emittedErrors);
     this.#all.push(held);
     this.#pending.add(held);
     event.request.signal.addEventListener(

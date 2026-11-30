@@ -52,21 +52,6 @@ export interface SiteRun {
 /** Room for a released request to settle before Vitest's own timeout would fail the test instead. */
 export const TEST_TIMEOUT_MARGIN_MS = 2000;
 
-const SENTINEL_NAME = 'BruiseBlackHoleReleased';
-const MAX_CAUSE_DEPTH = 5;
-
-// Errors cross the worker boundary as plain objects, so the sentinel is recognised by name.
-function isSerializedSentinel(error: unknown): boolean {
-  let current: unknown = error;
-  for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth += 1) {
-    if (typeof current !== 'object' || current === null) return false;
-    const { name, cause } = current as { name?: unknown; cause?: unknown };
-    if (name === SENTINEL_NAME) return true;
-    current = cause;
-  }
-  return false;
-}
-
 function raiseTestTimeout(deadlineMs: number): Vite.Plugin {
   return {
     name: 'bruise:test-timeout',
@@ -78,7 +63,7 @@ function raiseTestTimeout(deadlineMs: number): Vite.Plugin {
 
 type BodyEnd = Extract<RuntimeEvent, { type: 'body-end' }>;
 
-function toObservation(held: HeldObservation, end: BodyEnd, errorEscaped: boolean, faultWindowMs: number): BlackHoleObservation | null {
+function toObservation(held: HeldObservation, end: BodyEnd, failure: FailureEvidence | null, faultWindowMs: number): BlackHoleObservation | null {
   if (held.requestState === 'released') return null;
   return {
     metadataCaptured: true,
@@ -89,7 +74,10 @@ function toObservation(held: HeldObservation, end: BodyEnd, errorEscaped: boolea
     firedMechanism: held.firedMechanism,
     abortKind: held.abortKind,
     testOutcome: end.outcome,
-    errorEscaped,
+    failure,
+    attempts: end.observations.length,
+    abortedAttempts: end.observations.filter((entry) => entry.requestState === 'aborted').length,
+    heldAtWindowEnd: end.observations.filter((entry) => entry.deadlineHit).length,
     deadlineHit: held.deadlineHit,
     faultWindowMs,
   };
@@ -168,7 +156,6 @@ export async function runFaultedSite(request: SiteRunRequest): Promise<SiteRun> 
       else patched.set(event.testId, event.patched);
     }
   }
-  const errorEscaped = run.unhandledErrors.some((error) => !isSerializedSentinel(error));
 
   function problemOf(test: FaultTestRef, end: BodyEnd | undefined): string | null {
     if (patchedBeforeSetup !== null) return patchedBeforeTestsReason(patchedBeforeSetup.patched, patchedBeforeSetup.environment);
@@ -188,6 +175,10 @@ export async function runFaultedSite(request: SiteRunRequest): Promise<SiteRun> 
     };
   }
 
+  function failureOf(end: BodyEnd): FailureEvidence | null {
+    return lateEscapes.get(end.testId) ?? end.failure ?? null;
+  }
+
   function injectedOf(end: BodyEnd): InjectedObservation | null {
     if (kind === 'blackhole') return null;
     const injections = end.injections ?? [];
@@ -196,7 +187,7 @@ export async function runFaultedSite(request: SiteRunRequest): Promise<SiteRun> 
       attempts: injections.length,
       errorReachedCaller: injections.every((call) => call.errorReachedCaller),
       testOutcome: end.outcome,
-      failure: lateEscapes.get(end.testId) ?? end.failure ?? null,
+      failure: failureOf(end),
       response: responseOf(end),
       jsonParsed: kind === 'malformed-json' ? (end.jsonParsed ?? false) : null,
     };
@@ -211,7 +202,7 @@ export async function runFaultedSite(request: SiteRunRequest): Promise<SiteRun> 
       const observations =
         usable === undefined || kind !== 'blackhole'
           ? []
-          : usable.observations.flatMap((held) => toObservation(held, usable, errorEscaped, request.deadlineMs) ?? []);
+          : usable.observations.flatMap((held) => toObservation(held, usable, failureOf(usable), request.deadlineMs) ?? []);
       return { test, observations, injected: usable === undefined ? null : injectedOf(usable), problem };
     }),
   };

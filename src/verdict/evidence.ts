@@ -17,3 +17,11 @@ export function escapedReason(subject: string, failure: FailureEvidence): string
 export function unattributedReason(fault: string, failure: FailureEvidence): string {
   return `the test failed on an error that is neither ${fault} nor raised by project or test code: ${failure.error}`;
 }
+
+/** What one test showed of a fault that did not escape, in a few words. */
+export function testShowed(failure: FailureEvidence | null): string {
+  if (failure === null) return 'passed';
+  if (failure.kind === 'raised-by-project') return `failed on the code's own error raised at ${failure.raisedAt ?? 'an unknown place'}`;
+  if (failure.kind === 'raised-by-test') return 'failed its own check';
+  return `failed on ${failure.error}`;
+}

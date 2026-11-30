@@ -1,5 +1,5 @@
-import type { BlackHoleVerdict, BlackHoleVerdictKind, FaultKind, InjectedVerdict } from '../core/index.js';
-import { classifyBlackHole, classifyInjected } from '../verdict/index.js';
+import type { BlackHoleVerdict, BlackHoleVerdictKind, FailureEvidence, FaultKind, InjectedVerdict } from '../core/index.js';
+import { classifyBlackHole, classifyInjected, testShowed } from '../verdict/index.js';
 import type { TestFaultRun } from './faulted.js';
 import type { CallSite, CallSiteResult, TestFaultResult } from './types.js';
 
@@ -9,12 +9,27 @@ const FINDINGS_BY_SEVERITY: readonly BlackHoleVerdictKind[] = [
   'detached',
 ];
 
-const HANDLED_REASONS: Readonly<Record<FaultKind, string>> = {
-  blackhole: 'every held request was aborted and its test passed',
-  'connection-refused': 'every test handled the refused connection',
-  'http-500': 'every test handled the 500 response',
-  'malformed-json': 'every test handled the malformed JSON body',
+const FAULT_ERRORS: Readonly<Record<FaultKind, string>> = {
+  blackhole: 'the abort error',
+  'connection-refused': "the refused connection's error",
+  'http-500': 'an error from the 500 response',
+  'malformed-json': 'the JSON parse error',
 };
+
+interface HandledEvidence {
+  readonly test: TestFaultResult['test'];
+  readonly failure: FailureEvidence | null;
+  readonly reason: string;
+}
+
+/** One test's reason when every test gave the same one; otherwise what each test showed, in its own words. */
+function handledReason(kind: FaultKind, evidence: readonly HandledEvidence[]): string {
+  const reasons = [...new Set(evidence.map(({ reason }) => reason))];
+  const [only] = reasons;
+  if (reasons.length === 1 && only !== undefined) return only;
+  const shown = evidence.map(({ test, failure }) => `"${test.name}" ${testShowed(failure)}`);
+  return `no test saw ${FAULT_ERRORS[kind]} escape; ${shown.join(', ')}`;
+}
 
 const NO_OBSERVATION = 'no test produced an observation for this site';
 
@@ -35,7 +50,10 @@ function combineBlackHole(site: CallSite, tests: readonly TestFaultResult[]): Ca
   const missing = verdicts.length === 0 ? NO_OBSERVATION : undefined;
   const reason = problem ?? undecided ?? missing;
   if (reason !== undefined) return { site, kind: 'blackhole', verdict: 'inconclusive', findingKind: null, reason, tests };
-  return { site, kind: 'blackhole', verdict: 'handled-timeout', findingKind: null, reason: HANDLED_REASONS.blackhole, tests };
+  const evidence = tests.flatMap(({ test, observations }) =>
+    observations.slice(0, 1).map(({ observation, verdict }) => ({ test, failure: observation.failure, reason: verdict.reason })),
+  );
+  return { site, kind: 'blackhole', verdict: 'handled-timeout', findingKind: null, reason: handledReason('blackhole', evidence), tests };
 }
 
 function combineInjected(site: CallSite, kind: FaultKind, tests: readonly TestFaultResult[]): CallSiteResult {
@@ -48,10 +66,10 @@ function combineInjected(site: CallSite, kind: FaultKind, tests: readonly TestFa
   const reason = problem ?? undecided ?? missing;
   if (reason !== undefined) return { site, kind, verdict: 'inconclusive', findingKind: null, reason, tests };
   const handled = verdicts[0]?.verdict ?? 'inconclusive';
-  const evidence = [...new Set(verdicts.map((verdict) => verdict.reason))];
-  const [only] = evidence;
-  const why = evidence.length === 1 && only !== undefined ? only : `${HANDLED_REASONS[kind]}: ${evidence.join('; ')}`;
-  return { site, kind, verdict: handled, findingKind: null, reason: why, tests };
+  const evidence = tests.flatMap(({ test, injected }) =>
+    injected === null ? [] : [{ test, failure: injected.observation.failure, reason: injected.verdict.reason }],
+  );
+  return { site, kind, verdict: handled, findingKind: null, reason: handledReason(kind, evidence), tests };
 }
 
 /**

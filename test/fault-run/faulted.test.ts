@@ -87,7 +87,10 @@ describe('faulted runs on the sample app', () => {
           firedMechanism: 'signal',
           abortKind: 'timeout',
           testOutcome: 'passed',
-          errorEscaped: false,
+          failure: null,
+          attempts: 1,
+          abortedAttempts: 1,
+          heldAtWindowEnd: 0,
           deadlineHit: false,
           faultWindowMs: DEADLINE_MS,
         },
@@ -140,7 +143,7 @@ describe('faulted runs on the sample app', () => {
         expect.objectContaining({
           requestState: 'pending',
           testOutcome: 'passed',
-          errorEscaped: false,
+          failure: null,
           deadlineHit: false,
         }),
       ]);
