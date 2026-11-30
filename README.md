@@ -11,10 +11,12 @@ It runs within a fixed time budget and reports only what the diff touched.
 
 ## Requirements
 
-- Node.js 22.12 or later
-- git, with the base ref available locally (for example `origin/main` after a fetch)
-- A project tested with Vitest 4.1 or later, below 6, with a `vitest.config.*` or `vite.config.*` at its root, in the `node` or `jsdom` environment
-- TypeScript sources
+- Node.js 22.12 or later on the 22 line, or Node.js 24. These are the versions CI runs; other lines are not supported.
+- Vitest 4.1 or later, below 6, with a `vitest.config.*` or `vite.config.*` at the project root, in the `node` or `jsdom` environment.
+- TypeScript projects only.
+- git, with the base ref available locally (for example `origin/main` after a fetch).
+
+See [Known limits](#known-limits) for what bruise does not cover.
 
 ## Install
 
@@ -248,6 +250,75 @@ The Handled section lists each call site and fault kind whose verdict was handle
 
 Every duration is in whole milliseconds. Nothing in scope is dropped silently: whatever was not checked appears under `coverage` and in the text report.
 
+### JSON report fields, schema version 1
+
+Every field below is present in every report; `| null` marks the ones that can be `null`. From here on the schema only grows: fields are added, never removed, renamed or retyped, without raising `schemaVersion`.
+
+```
+schemaVersion: 1
+status: "completed" | "partial" | "inconclusive" | "nothing-checkable" | "nothing-in-scope" | "error"
+statusReason: string | null
+exitCode: number
+strict: boolean
+error: string | null
+level: "poke" | "prod" | "shake"
+preset: { name, budgetMs, mutationShare }
+budgetMs: number
+spentMs: number
+seed: number
+git: { base, mergeBase, head, dirty } | null
+scope: {
+  mode: "diff" | "test-only"
+  changedSourceFiles: string[]
+  changedTestFiles: string[]
+  boundaryFiles: string[]
+  ignoredFiles: { file, reason }[]
+  notes: { file, line, message }[]
+} | null
+phases: {
+  name: "mutation" | "faults"
+  status, statusReason, detail, budgetMs, spentMs
+  timings: (mutation) { batchesStarted, strykerStartMs, dryRunNetMs, mutantsMs, mutantsRun, msPerMutant }
+         | (faults) { discoveryMs, faultRuns, faultRunsMs, msPerFaultRun }
+         | null
+}[]
+findings: Finding[]
+ignored: (Finding & { ignoredBy: "baseline" | "inline", ignoreReason: string | null })[]
+baseline: {
+  file, present, entries
+  stale: BaselineEntry[]
+  notEvaluated: BaselineEntry[]
+} | null
+coverage: {
+  checked: { mutants, invalidMutants, callSites }
+  invalid: Item[]
+  invalidExcluded: boolean
+  notTested: { file, mutants: number | null }[]
+  skipped: Item[]
+  inconclusive: Item[]
+  conflicts: { testFile, patched: string[] }[]
+  faultSites: {
+    file, line, column, functionName: string | null
+    faultKind, verdict, outcome: "handled" | "finding", findingKind: string | null
+    reason, summary, path: "fetch" | "http", tests: string[], reachedFrom: string[]
+  }[]
+}
+
+Finding: {
+  source: "mutation" | "fault"
+  kind, file, line, column, functionName: string | null, message
+  severity: { score, level: "high" | "medium" | "low", base, prior }
+  mutation: { mutatorName, replacement, status, endLine, endColumn, coveredBy: string[], statement: string | null } | null
+  fault: { kind, verdict, path: "fetch" | "http", tests: string[], reachedFrom: string[], notFaultedFrom: string[] } | null
+}
+Item: { source, file, line: number | null, reason, faultKind: string | null }
+BaselineEntry:
+  { source: "mutation", file, mutator, replacement, statement, reason: string | null }
+  | { source: "fault", file, function: string | null, kind, reason: string | null }
+```
+
+`reachedFrom`, on a fault finding and on a fault site, lists the changed functions that put the site in scope, each as `"file function"`: the site's own function when the call itself changed, or the changed callers a wrapper outside the diff was reached through.
+
 ## Terminal output
 
 When stdout or stderr is not a terminal, as in CI logs, pipes and redirects, bruise writes exactly the plain report above and nothing else. On a terminal it adds, in ASCII only:
@@ -307,7 +378,11 @@ Gaps that make a run partial include call sites over the preset cap, a budget th
 
 ## Known limits
 
-- Vitest and TypeScript only.
+- Vitest only: Jest, Mocha, node:test and other runners are not supported.
+- TypeScript projects only.
+- Only global `fetch` and the `node:http` and `node:https` request functions are faulted, including when a library calls them. Other transports, for example `undici.request`, raw `net` sockets or WebSockets, are not seen.
+- A fake injected in place of the HTTP client, such as a stub passed into a function or a test double for the client module, makes no real call, so there is no call site to fault.
+- Tests that assert only happy-path values fail under every fault, whatever the code did. bruise then judges by the error that failed the test, so it can tell a fault that escaped from one the code dealt with, but it cannot tell whether the code's fallback is right; that is for the project's own tests.
 - Under the `happy-dom` environment the fault phase is inconclusive: happy-dom replaces `fetch` and `Request` with its own, which bruise cannot fault yet. Custom environments that replace them are reported as a patch.
 - The verdicts of the faults that answer at once, and of the black hole for an aborted request, judge the error that failed the test, and handled means only that the fault did not escape: a wrong fallback value is still handled.
 - A test that catches the fault's error itself, for example with `expect(...).rejects`, and then fails its own assertion counts as the test's own check, so the site is handled even though the fault reached the test.
