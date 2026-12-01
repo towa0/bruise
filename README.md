@@ -1,13 +1,45 @@
-# bruise
+<p align="center">
+  <img src="https://raw.githubusercontent.com/towa0/bruise/main/docs/assets/banner.svg" alt="bruise: find the soft spots in your tests" width="900">
+</p>
 
-Find the soft spots in your tests.
+<p align="center">Checks the code a branch changed in a TypeScript project tested with Vitest.</p>
 
-Checks the code a branch changed in a TypeScript project tested with Vitest. It answers two questions, limited to what the diff touched:
+<p align="center">
+  <a href="https://www.npmjs.com/package/bruise"><img alt="npm version" src="https://img.shields.io/npm/v/bruise?color=8B5CF6&labelColor=0B0713"></a>
+  <a href="https://github.com/towa0/bruise/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/towa0/bruise/ci.yml?branch=main&label=CI&labelColor=0B0713"></a>
+  <a href="https://github.com/towa0/bruise/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-60A5FA?labelColor=0B0713"></a>
+  <img alt="Node.js ^22.12.0 || ^24.0.0" src="https://img.shields.io/badge/node-%5E22.12.0%20%7C%7C%20%5E24.0.0-84CC16?labelColor=0B0713">
+</p>
 
-- Do the tests catch bugs in the changed code? It mutates the changed lines with Stryker and reports the mutants the tests let through.
-- Does the changed code survive a dependency that fails? It faults the outgoing `fetch`, `http` and `https` calls the changed code makes, one fault kind at a time, and reports calls that hang, mishandle the failure or are never awaited. The fault kinds are a server that never answers (the black hole), a 500 response, a 200 response whose JSON body is malformed, and a refused connection; see [Fault kinds](#fault-kinds).
+<p align="center">
+  <img src="https://raw.githubusercontent.com/towa0/bruise/main/docs/assets/output.png" alt="A bruise report in a terminal: findings by severity, handled fault sites and a summary of killed, survived and invalid mutants" width="900">
+</p>
 
-It runs within a fixed time budget and reports only what the diff touched.
+```sh
+npm install --save-dev bruise
+npx bruise run --level poke
+```
+
+## The two questions
+
+| Do the tests catch bugs in the changed code? | Does the changed code survive a dependency that fails? |
+| --- | --- |
+| It mutates the changed lines with Stryker and reports the mutants the tests let through. | It faults the outgoing `fetch`, `http` and `https` calls the changed code makes, one fault kind at a time, and reports calls that hang, mishandle the failure or are never awaited. The fault kinds are a server that never answers (the black hole), a 500 response, a 200 response whose JSON body is malformed, and a refused connection; see [Fault kinds](https://github.com/towa0/bruise/blob/main/docs/reference.md#fault-kinds). |
+
+## Only what you changed
+
+It runs within a fixed time budget and reports only what the diff touched. The diff is taken against the base ref, `--base`, through its merge base with `HEAD`; the default is `origin/main`. Uncommitted and untracked files count as part of the branch.
+
+| | Poke | Prod | Shake |
+| --- | --- | --- | --- |
+| Budget | 2 min | 5 min | 10 min |
+| Fault kinds, in run order | black hole | black hole, http-500 | black hole, http-500, malformed-json, connection refused |
+
+Caps, mutators and how the budget is split are in [Presets](https://github.com/towa0/bruise/blob/main/docs/reference.md#presets). To see what a run would do before running it:
+
+```sh
+npx bruise run --plan --level prod
+```
 
 ## Requirements
 
@@ -16,365 +48,14 @@ It runs within a fixed time budget and reports only what the diff touched.
 - TypeScript projects only.
 - git, with the base ref available locally (for example `origin/main` after a fetch).
 
-See [Known limits](#known-limits) for what bruise does not cover.
+See [Soft spots we know about](#soft-spots-we-know-about) for what bruise does not cover.
 
-## Install
-
-```sh
-npm install --save-dev bruise
-```
-
-## Usage
+## CI use
 
 ```sh
-npx bruise run --level poke
 npx bruise run --level prod --base origin/develop --json > report.json
 npx bruise run --level shake --strict --cwd packages/api
-npx bruise baseline --level prod
-npx bruise baseline --level prod --prune
 ```
-
-| Option | Meaning |
-| --- | --- |
-| `--level poke\|prod\|shake` | The preset; required. |
-| `--plan` | `run` only. Print what the run would do and run nothing; see [Plan](#plan). |
-| `--prune` | `baseline` only. Remove baseline entries that match nothing in scope any more; see [Baseline and ignores](#baseline-and-ignores). |
-| `--base <ref>` | The ref the branch is compared against, through its merge base with `HEAD`. Default `origin/main`. |
-| `--json` | `run` only. Print the JSON report instead of text. |
-| `--strict` | `run` only. Exit 2 whenever anything in scope was not checked. |
-| `--all-findings` | `run` only. List every finding and every handled fault site in the text report; without it, the first 20 findings and the first 10 handled sites are listed and the rest counted. `--json` always lists them all. |
-| `--verbose` | Pass on what the project's own tests print. It goes to stderr, so `--json` output stays clean. Without it, that output is discarded. |
-| `--seed <n>` | An integer from 0 to 2147483647 that decides ties when a cap or the budget forces a choice; see [Seed](#seed). Without it, bruise picks one and prints it in the report. |
-| `--cwd <dir>` | The project to check. Default the current directory. |
-| `--color`, `--no-color` | `run` only. Force colour on, also when stdout is not a terminal, or turn it off; see [Terminal output](#terminal-output). |
-| `--no-banner` | `run` only. Leave out the header line shown on an interactive terminal. |
-
-Uncommitted and untracked files count as part of the branch. When only test files changed, the mutation phase mutates the source files those tests import, and only mutants that a changed test runs are reported. In that case the fault phase does not run.
-
-Tooling and config files are kept out of scope and listed in the report as not checked: any `*.config.*` TypeScript file (`vitest.config.ts`, `vite.config.mts`, `eslint.config.ts`, `stryker.config.mts` and the like), `stryker.conf.*`, and `vitest.workspace.*` or `vite.workspace.*`.
-
-## Plan
-
-```sh
-npx bruise run --plan --level prod
-npx bruise run --plan --level shake --seed 7 --json > plan.json
-```
-
-`--plan` takes the same flags as a run, runs no mutant, no test and no fault, and writes nothing to the working tree. It prints:
-
-- the files in scope, and every ignored file with its reason;
-- the number of mutants each file would get. Stryker's own instrumenter generates them in memory, with the preset's mutators, and counts the ones that start on a scoped line. When a file cannot be instrumented, its count is shown as unavailable with the reason. Mutants in module-level code are counted apart, because Stryker decides which mutants are static only after a test run;
-- the mutation batches in the order a run with the same seed would run them;
-- the changed outgoing calls found in the source. A run finds call sites by running the tests, so calls made through a wrapper or a client library, in the changed file or another, are found only at run time and are missing here;
-- the preset, its caps and the budget split;
-- a time estimate, labelled as an estimate, with how it was derived. Every run records where its time went in `.bruise/timings.json`, inside bruise's git-ignored work directory, keeping the last 10 runs: Stryker's start and dry run per batch, the time per mutant, the call-site discovery run and the time per faulted run. The plan uses the most recent measurement of each and says which costs were measured. Without one, it assumes 10 s of Stryker start and dry run per batch, 0.5 s per mutant, a 10 s call-site discovery run, and, per call site up to the cap, the 2 s fault deadline plus 1 s per test, and labels the estimate "uncalibrated: first runs on a project often take several times longer". When a file's mutant count is unavailable, the plan uses the preset's guess of mutants per scoped line for that file instead. Each part is capped at its share of the budget.
-
-The plan also says when a run would stop with a tool error, for example when no Vitest config is found or `bruise-baseline.json` cannot be read. The installed Vitest version is not checked, because that means loading it.
-
-The exit code is 0 whenever the plan could be computed, and 2 when it could not: outside a git repository, a base ref that does not resolve, bad arguments. `--json` prints `"report": "plan"` with its own `"schemaVersion": 1`, versioned apart from the run report under the same rules: `status`, `exitCode`, `error`, `level`, `preset`, `seed`, `git`, `scope`, `vitestConfig`, `runWouldFail`, `mutation`, `faults`, `budget` and `estimate`, which carries `"isEstimate": true`, `calibrated` (whether every cost it used was measured on an earlier run) and its `derivation`.
-
-## Presets
-
-| | Poke | Prod | Shake |
-| --- | --- | --- | --- |
-| Budget | 2 min | 5 min | 10 min |
-| Mutation share of the budget | 70% | 70% | 65% |
-| Mutation scope | changed lines | changed lines and their enclosing functions | changed lines and their enclosing functions |
-| Mutators | 6 | 11 | all 17 |
-| Static mutants (module-level constants) | skipped | skipped | tested when at most 20 lines are in scope |
-| Call sites faulted, at most | 3 | 8 | 20 |
-| Tests run per call site, at most | 1 | 2 | 3 |
-| Fault kinds, in run order | black hole | black hole, http-500 | black hole, http-500, malformed-json, connection refused |
-
-The mutation phase runs first. The fault phase gets whatever budget is left, including time the mutation phase did not use. A phase with nothing in scope gives its whole share to the other one. Call sites and mutation batches are ordered by a severity prior based on file and function names (payments, auth, storage and similar), so the most sensitive code is checked first when the budget is tight.
-
-Each mutation batch runs Stryker with a concurrency of the smallest of the batch's mutant count, half the machine's cores and 4, at least 1, instead of Stryker's default of one process per core but one. Stryker starts that many test runners, and as many type checkers, and each start costs seconds, so for the few mutants a branch usually has, more processes only lengthen the start-up.
-
-## Seed
-
-When a cap or the budget forces bruise to choose, the seed decides between items of equal rank and nothing else:
-
-- Call sites over the preset cap: sites are ranked by severity prior; among sites of equal prior, the seed decides which are faulted and which are skipped as over the cap.
-- Tests per call site: the cheapest tests by their unfaulted duration come first; the seed only orders tests of equal duration.
-- Files in a test-only run over the file cap: closest to a changed test first, then the most sensitive; the seed orders files of equal distance and prior.
-- Mutation batches: files are ranked by severity prior; the seed orders files of equal prior, which decides which files a short budget leaves untested.
-
-A more sensitive item is never dropped in favour of a less sensitive one. The same seed, diff and config give the same selection and order. Each choice depends on the seed and the items' identities only, not on the order discovery found them in. The order of mutants inside one Stryker batch is Stryker's own and is not seeded. Without `--seed`, bruise picks a seed at random and prints it in the report, so a run can be repeated with `--seed`.
-
-## Baseline and ignores
-
-Some findings are accepted on purpose: an equivalent mutant that no test can kill, or a survivor the team has decided to live with. They can be set aside without being hidden. An ignored finding never counts toward the exit code, and it is always reported: the text report says "N findings ignored (baseline: a, inline: b)" and `--json` lists each one under `ignored`, with `ignoredBy` and `ignoreReason`.
-
-### Baseline file
-
-`bruise baseline --level <name>` runs the same check as `bruise run` with the same flags, prints its report, and writes the current findings to `bruise-baseline.json` at the repository root. Commit that file; it is not under `.bruise/`. When the run is `inconclusive` or `error`, nothing is written and the command exits 2.
-
-```json
-{
-  "version": 1,
-  "entries": [
-    {
-      "source": "mutation",
-      "file": "src/discount.ts",
-      "mutator": "EqualityOperator",
-      "replacement": "orderTotal > 120",
-      "statement": "3f9c0d1e2a4b5c6d",
-      "reason": "equivalent: totals are whole multiples of 50"
-    },
-    { "source": "fault", "file": "src/telemetry.ts", "function": "trackEvent", "kind": "fire-and-forget", "reason": null }
-  ]
-}
-```
-
-- A mutation entry names the file from the repository root, the mutator, the replacement, and a hash of the innermost statement around the mutant. Before hashing, the statement is printed without comments, whitespace and trailing commas, so edits elsewhere in the file, moved lines and reformatting do not invalidate the entry. A change to the statement itself does.
-- A fault entry names the file, the function the call is made from (`null` for an anonymous function) and the finding kind.
-- `reason` is optional; add one by hand. Running `bruise baseline` again keeps every entry and its reason, and adds the new findings.
-- A file that is not valid JSON, has a version other than 1, or holds an entry bruise does not understand, such as an unknown field, is a tool error (exit 2) for `run` and for `baseline`. It is never skipped.
-
-Entries that matched nothing are reported, never as an error:
-
-- Stale: the entry no longer matches anything in scope. A mutation entry is stale when its file is gone, when its statement no longer exists in a file in scope, or when its mutant was killed. A fault entry is stale when its function's call was faulted again and got another verdict. `bruise baseline --prune` removes stale entries, and nothing else.
-- Not evaluated: the entry's statement is in scope, but its mutant was not tested or not generated at this level, so the run cannot tell. These are listed and kept.
-
-An entry for code outside the scope is left alone.
-
-### Inline ignores
-
-```ts
-// bruise-ignore: the cache key is never empty here, so this branch is equivalent
-if (key.length === 0) {
-```
-
-A `// bruise-ignore: <reason>` comment on the line directly above a statement sets aside the findings inside that statement, nested statements included, for both mutants and fault call sites. The reason is required. A comment without one, `// bruise-ignore` or `// bruise-ignore:` with nothing after it, is not honoured: when the comment, or the line under it, is in scope, it is reported as an `invalid-ignore` finding at the comment, which counts toward the exit code like any other finding. When an inline comment and a baseline entry both match, the finding counts as ignored inline.
-
-## Verdicts
-
-Every finding has a severity from 0 to 100: a base score for its kind plus up to 25 points for a sensitive location. 70 and above is high, 50 to 69 medium, below 50 low. An `invalid-ignore` finding, an ignore comment without a reason, has base 50.
-
-Mutation phase:
-
-| Result | Meaning |
-| --- | --- |
-| `survived` (finding, base 55) | Tests ran the mutated code and still passed. |
-| `no-coverage` (finding, base 45) | No test runs the mutated code. |
-| killed or timed out | A test caught the mutant. Counted as checked. |
-| compile or runtime error | The mutant could not run. Listed as invalid with whether it failed to compile or crashed the runner, and the first error line. Not a finding. When at least one valid mutant ran, invalid mutants are excluded from coverage rather than counted as a gap; when none did, they are a gap. |
-| not tested, ignored | Listed as skipped, with the reason. |
-
-Before any mutant runs, Stryker runs the tests related to the changed files with no mutant active. If any of them fails, no mutant is judged: the mutation phase is `inconclusive` with the reason "the target's own tests fail before any mutant runs", and its files are listed as not mutated.
-
-Stryker's Vitest runner reports no coverage at all when no test executes any mutant of a batch, and Stryker then runs every test against each mutant, which would report them as survivors. bruise reports those mutants as `no-coverage` instead, unless one of the batch's mutants was killed, which would mean coverage collection itself failed.
-
-## Fault kinds
-
-A fault only hits the call site it targets, and only while a selected test body runs. The same call made from a hook, at import time, from another test or from another site reaches the real server. The fault phase runs one fault kind at a time, in the order the preset lists them: every selected site gets the black hole first, then the next kind. A short budget therefore drops the later kinds before it drops black hole coverage of any site. Each site gets one result per fault kind. The cap on call sites counts sites, not runs. A site over the cap, or one no passing test reaches, is listed once as not faulted; a site and kind the budget cut off is listed with its kind.
-
-Black hole, for each call site:
-
-| Result | Meaning |
-| --- | --- |
-| `hang-no-timeout` (finding, base 70) | The call has no timeout of its own; it waits as long as the runtime's transport defaults allow. |
-| `abort-mishandled` (finding, base 65) | The call's own timeout or abort fired, and the abort error escaped: it is what failed the test, or it went unhandled. |
-| `fire-and-forget` (finding, base 40) | The test passed while the request was still pending; nothing waits for it. |
-| handled | The call's own timeout or abort fired and the abort error did not escape: the test passed, failed on its own check, for example on a fallback value, or failed on an error the code raised itself after catching the abort. The reason names which. Counted as checked. |
-| inconclusive | No reliable verdict; listed with the reason. A call with a timeout of its own that did not fire within the fault deadline (2 s) is inconclusive, not a finding: "the code's own timeout (5000 ms) is longer than the fault window (2000 ms); not observed". So is code still working when the window ends, such as a retry loop whose attempts together outlast it: "the fault window (2000 ms) ended while the code was still working: 2 requests to the site were aborted by its own timeout and 1 was still held; not observed". So is a test that failed on an error that cannot be attributed. |
-
-The black hole judges an aborted request the way the faults below judge theirs: by the error that failed the test. The abort error is the rejection the code's own signal produced, which is `signal.reason` (the `TimeoutError` of `AbortSignal.timeout` or the `AbortError` of `controller.abort()`), an `http` request's `AbortError` whose `cause` is that reason, or an error an aborted `http` request emitted that project code did not raise itself, such as `socket hang up`. An error the code passed to `request.destroy()` is its own. A test of the happy path fails whenever the timeout fires, so a function that catches the abort and throws a clear error, or returns a fallback, is handled; one that lets the `TimeoutError` reach the test is `abort-mishandled`.
-
-The fault kinds below answer the call at once. A test that only checks the happy path fails under any of them, whatever the code did, so their verdicts follow what failed the test, not whether it failed, as the black hole's do for an aborted request. bruise keeps the error each fault raised: the refused connection's error, what `JSON.parse` threw on the faulted body, and for the black hole the abort error. When the test body throws, or an unhandled rejection or uncaught exception occurs, bruise follows the error and its `cause` chain, up to 5 levels:
-
-- the fault's own error, reached before any error raised in project or test code, means the fault escaped. This covers `fetch`'s `TypeError: fetch failed` whose cause is the refusal: undici raised it, not the project.
-- an error first raised in a project source file, judged by the first file frame of its stack, means the code dealt with the fault and raised its own error, as in `if (!res.ok) throw new Error(...)` or `throw new Error('bad payload', { cause })`. The report names where.
-- an `AssertionError`, or an error raised in a test file, means the test failed on its own check, for example on the fallback value the code returned.
-- anything else, such as Vitest's own test timeout, cannot be told apart and makes the site inconclusive, with the error.
-
-A project-raised error and a failed check of the test's own are handled verdicts whose reason names the evidence; they are never findings.
-
-Handled means the fault did not escape; it does not judge the fallback. A function that catches a refused connection or an aborted request and returns a wrong default value is handled here; whether that value is right is for the project's own tests, and for the mutation phase, to say. Every handled site is listed in the text report under Handled and in the JSON report under `coverage.faultSites`, with the evidence. When every test gave the same evidence, the reason is that test's; when they differ, it says what each test showed, as in `no test saw the abort error escape; "loads a rate" passed, "loads a rate with a default" failed its own check`.
-
-HTTP 500: each call to the site gets a `500 Internal Server Error` response with the short body `Internal Server Error`. bruise watches the response the code receives: for `fetch`, reads of `ok`, `status` and `statusText`, and of the body through `json`, `text`, `arrayBuffer`, `blob`, `formData`, `bytes` or `body`; for `http`, reads of `statusCode` and `statusMessage`, and of the body through a `data` or `readable` listener, `pipe` or async iteration. Discarding the body with `resume()` does not count as reading it.
-
-| Result | Meaning |
-| --- | --- |
-| `error-status-ignored` (finding, base 60) | The code read the body of the 500 response before it checked the status, so it treated the error as a success. |
-| `error-status-mishandled` (finding, base 55) | The code parsed the body of the 500 response as JSON after reading the status, and the parse error escaped: it failed the test or went unhandled. |
-| handled | The code checked the status, or did not use the response at all, and nothing from the 500 response escaped: the test passed, failed on its own check, or failed on an error the code raised itself, such as `throw new Error('request failed with 500')` after `if (!res.ok)`. The reason names which. |
-| inconclusive | No call got the response, the response never reached the code, or the test failed on an error that cannot be attributed; listed with the reason. |
-
-Malformed JSON: each call to the site gets a `200` response with `content-type: application/json` and the body `{"bruise-malformed-json":`, which no JSON parser accepts. bruise counts a parse when `JSON.parse` is handed exactly that body, which covers `response.json()`, `JSON.parse(await response.text())` and an `http` body parsed by hand.
-
-| Result | Meaning |
-| --- | --- |
-| `malformed-json-mishandled` (finding, base 50) | The code parsed the body and the parse error escaped: it is what failed the test, or it went unhandled. |
-| handled | The code parsed the body and the parse error did not escape: the test passed, failed on its own check, or failed on an error the code raised itself after catching the parse error. The reason names which. |
-| inconclusive | The code never parsed the body as JSON, so this kind does not apply to the site; no call got the body; or the test failed on an error that cannot be attributed. |
-
-Connection refused: each call to the site fails as it does when nothing listens on the port. `fetch` rejects with `TypeError: fetch failed` whose cause is an `ECONNREFUSED` error, and an `http` request emits an `error` event with that code, errno and syscall. Each call is refused, so a retry is refused again, and the number of attempts is part of the reason.
-
-| Result | Meaning |
-| --- | --- |
-| `refusal-mishandled` (finding, base 60) | The refused connection's error escaped: it is what failed the test, or it went unhandled; or the request had no error listener, so the error never reached the caller. |
-| handled | The error reached the caller and did not escape: the test passed, failed on its own check, for example on a fallback value, or failed on an error the code raised itself. The reason names which. |
-| inconclusive | No call was refused, or the test failed on an error that cannot be attributed; listed with the reason. |
-
-A test that never reaches the site, a call that escapes the scoped fault, a test process that dies, and a test whose hook or setup fails before its body runs are inconclusive for every kind. The last one is reported as "the test failed before its body ran" with the first line of the error.
-
-Fault phase budget: the black hole waits up to the fault deadline (2 s) per site; the other kinds answer at once, so a run costs the test itself plus Vitest's start. Before each run the remaining budget must cover the tests' unfaulted durations plus the deadline, for every kind, because a call that retries forever runs until it.
-
-A call is in scope when any frame of its stack in the project's own source lies in the diff scope, not only the innermost one. A changed function that calls `fetch` through an unchanged client wrapper in another file therefore has the wrapper's call faulted. The site is still the innermost frame, the wrapper's own `fetch`, and the report names the changed functions that reach it: "reached from changed code: src/live/statuses.ts getStatuses". When the call itself is in changed code, that function is the site's own, and the text report leaves the line out. Only calls that pass through changed code count: a test that reaches the wrapper only from unchanged code is not picked for it, and in a faulted run the same wrapper called from unchanged code in the same test gets the real answer.
-
-Several changed functions that share one wrapper share one site. It counts once against the call-site cap, is ordered by the seed like any other site, gets one run per fault kind from the budget, and a baseline entry or inline comment for it names the wrapper's file and function, where the finding is reported. Its tests are the cheapest ones, except that a test through a changed caller no picked test goes through comes before a cheaper test through a caller already covered. A changed caller that none of the picked tests goes through is listed on the finding as not faulted at this level.
-
-When the changed code reaches no outgoing call at all in the tests related to it, the fault phase says so, under Coverage and as its reason, rather than reporting 0 call sites silently.
-
-Call sites are found by running the tests, so a call no test makes would leave no trace. To close that gap, bruise also reads the changed code for direct calls to `fetch` (also as `globalThis.fetch`), `http.request`, `http.get`, `https.request` and `https.get`, under any import style. Each one the tests never reached is listed as not checked: "changed call to fetch at src/a.ts:12 is not reached by any test". Calls through a wrapper or a client library such as axios are not read from the source, whether the wrapper is in the changed file or another; they are found only at run time, and faulted when a test makes them through changed code.
-
-## Output
-
-The text report shows, in this order, the diff scope, a coverage summary, the findings most severe first, how many findings were ignored and by what, stale and not-evaluated baseline entries, everything that was skipped, every fault site that handled its fault, every invalid mutant grouped by its reason, everything inconclusive with its reason, test files that replace HTTP entry points, the phase outcomes, and a result line. It lists the first 20 findings and counts the rest, as in "68 more findings not shown; --all-findings or --json lists every finding"; `--all-findings` lists them all.
-
-The Handled section lists each call site and fault kind whose verdict was handled, one per line: location and function, fault kind, verdict and the evidence in a few words, as in `src/clients/profile.ts:7:26 in fetchProfile, http-500: status-checked, threw at src/clients/profile.ts:9`. The evidence is one of "test passed", "test failed its own check" or "threw at file:line" (project code raised its own error), for the black hole as for the other kinds. It lists the first 10 and counts the rest; `--all-findings` lists them all. On a terminal the lines are dim, with the verdict in green. Piped or redirected, it is plain text without colour; on a terminal it gets the layout described under [Terminal output](#terminal-output). Errors are shown by their first line only; the JSON report keeps the full error.
-
-`--json` prints a report with `"schemaVersion": 1`. The version is raised on any change that removes, renames or retypes a field; new fields may appear without a version change, and so may new values of an enumerated field, such as the `invalid-ignore` finding kind. Top-level fields:
-
-- `status` and `statusReason`: see [Run status](#run-status); the reason is set for `inconclusive` and `nothing-checkable`
-- `exitCode`, `strict`, `error`
-- `level`, `preset`, `budgetMs`, `spentMs`, `seed`
-- `git`: base, merge base, head, and whether the tree had uncommitted changes
-- `scope`: changed source and test files, ignored files with their reason, notes
-- `phases`: one entry per phase, with its status, reason, the full error as `detail` when it failed, budget and time spent, and `timings`, where that time went: for mutation, Stryker's start and dry run (`strykerStartMs`, with the dry run's own test time as `dryRunNetMs`), and the time after it over the mutants run (`mutantsMs`, `mutantsRun`, `msPerMutant`); for faults, the discovery run (`discoveryMs`) and the faulted runs that finished (`faultRuns`, `faultRunsMs`, `msPerFaultRun`). The text report shows the same breakdown under Phases.
-- `findings`: every finding that counts, with its severity and its mutation or fault detail; a mutation finding carries the `statement` hash a baseline entry would use. A fault finding's `fault` carries `kind`, `verdict`, `path`, the faulted `tests`, `reachedFrom`, the changed functions that put the faulted calls in scope as `"file function"` (the site's own function when the call itself changed, the changed callers when the site is an unchanged wrapper), and `notFaultedFrom`, changed callers that reach the site through none of the faulted tests
-- `ignored`: every finding the baseline or an inline comment set aside, with `ignoredBy` (`baseline` or `inline`) and `ignoreReason`
-- `baseline`: whether `bruise-baseline.json` exists, its number of entries, and its `stale` and `notEvaluated` entries; `null` when the run stopped before reading it
-- `coverage`: `checked` counts, plus `invalid`, `invalidExcluded` (`true` when at least one valid mutant ran, so the invalid mutants are listed but do not make the run `partial`), `skipped`, `inconclusive` and `conflicts`, each item with its reason; `faultSites`: every faulted call site and fault kind that got a verdict, by location, with `file`, `line`, `column`, `functionName`, `faultKind`, `verdict`, `outcome` (`handled`, which means the fault did not escape and does not judge the fallback, or `finding`, ignored findings included), `findingKind` (`null` when handled), the full `reason`, `summary` (the evidence in a few words, as in the text report), `path`, the faulted `tests` and `reachedFrom`, the changed functions that put the site in scope as `"file function"`, as for a finding; inconclusive sites are under `inconclusive` instead; and `notTested`: per file, the mutants that were generated but not tested before the budget ran out (`mutants` is `null` for a file whose mutants were never planned); each of those mutants is also in `skipped`
-
-Every duration is in whole milliseconds. Nothing in scope is dropped silently: whatever was not checked appears under `coverage` and in the text report.
-
-### JSON report fields, schema version 1
-
-Every field below is present in every report; `| null` marks the ones that can be `null`. From here on the schema only grows: fields are added, never removed, renamed or retyped, without raising `schemaVersion`.
-
-```
-schemaVersion: 1
-status: "completed" | "partial" | "inconclusive" | "nothing-checkable" | "nothing-in-scope" | "error"
-statusReason: string | null
-exitCode: number
-strict: boolean
-error: string | null
-level: "poke" | "prod" | "shake"
-preset: { name, budgetMs, mutationShare }
-budgetMs: number
-spentMs: number
-seed: number
-git: { base, mergeBase, head, dirty } | null
-scope: {
-  mode: "diff" | "test-only"
-  changedSourceFiles: string[]
-  changedTestFiles: string[]
-  boundaryFiles: string[]
-  ignoredFiles: { file, reason }[]
-  notes: { file, line, message }[]
-} | null
-phases: {
-  name: "mutation" | "faults"
-  status, statusReason, detail, budgetMs, spentMs
-  timings: (mutation) { batchesStarted, strykerStartMs, dryRunNetMs, mutantsMs, mutantsRun, msPerMutant }
-         | (faults) { discoveryMs, faultRuns, faultRunsMs, msPerFaultRun }
-         | null
-}[]
-findings: Finding[]
-ignored: (Finding & { ignoredBy: "baseline" | "inline", ignoreReason: string | null })[]
-baseline: {
-  file, present, entries
-  stale: BaselineEntry[]
-  notEvaluated: BaselineEntry[]
-} | null
-coverage: {
-  checked: { mutants, invalidMutants, callSites }
-  invalid: Item[]
-  invalidExcluded: boolean
-  notTested: { file, mutants: number | null }[]
-  skipped: Item[]
-  inconclusive: Item[]
-  conflicts: { testFile, patched: string[] }[]
-  faultSites: {
-    file, line, column, functionName: string | null
-    faultKind, verdict, outcome: "handled" | "finding", findingKind: string | null
-    reason, summary, path: "fetch" | "http", tests: string[], reachedFrom: string[]
-  }[]
-}
-
-Finding: {
-  source: "mutation" | "fault"
-  kind, file, line, column, functionName: string | null, message
-  severity: { score, level: "high" | "medium" | "low", base, prior }
-  mutation: { mutatorName, replacement, status, endLine, endColumn, coveredBy: string[], statement: string | null } | null
-  fault: { kind, verdict, path: "fetch" | "http", tests: string[], reachedFrom: string[], notFaultedFrom: string[] } | null
-}
-Item: { source, file, line: number | null, reason, faultKind: string | null }
-BaselineEntry:
-  { source: "mutation", file, mutator, replacement, statement, reason: string | null }
-  | { source: "fault", file, function: string | null, kind, reason: string | null }
-```
-
-`reachedFrom`, on a fault finding and on a fault site, lists the changed functions that put the site in scope, each as `"file function"`: the site's own function when the call itself changed, or the changed callers a wrapper outside the diff was reached through.
-
-## Terminal output
-
-When stdout or stderr is not a terminal, as in CI logs, pipes and redirects, bruise writes exactly the plain report above and nothing else. On a terminal it adds, in ASCII only:
-
-- a header line on stderr: `bruise 0.1.0  find the soft spots in your tests`, with the name and version in bold brand colour and the tagline dim. It is left out with `--json`, `--no-banner` and when `CI` is set; under `NO_COLOR` it is the same line without colour.
-- live progress on stderr while a run works, redrawn in place on one line: a header per phase with its budget, a spinner, a bar of mutants tested out of the total or faulted runs out of the planned ones, the time spent against the phase budget, and the file being worked on. Before the first result it says what it waits for, such as Stryker's start and dry run. On a narrow terminal it drops the file, then the bar, then the time, so the line never wraps; it redraws on resize. The cursor is hidden while it runs and shown again when the run ends, fails, is interrupted with Ctrl-C or is terminated. `--verbose` turns the progress off, because the project's own test output would land in the middle of the line.
-- in the report on stdout: section titles in bold brand colour; each finding on a line of its own that starts with `path:line:col`, which many terminals make clickable, with its reason indented under it; the severity label coloured by level; and, at the end, a summary box with mutants killed, survived, invalid (followed by `(excluded)` when they are not a gap) and not tested, the handled, finding and inconclusive results of each fault kind, and the time spent against the budget, followed by the Result line with its exit code. The box is left out on a terminal too narrow for it.
-
-Colour: `--color` colours the report even when stdout is not a terminal, and then uses the terminal layout; `--no-color` turns colour off, and the two cannot be combined. Without either flag, `FORCE_COLOR` (any value but `0` or `false`) forces colour, `NO_COLOR` or `TERM=dumb` turns it off, and otherwise only a terminal gets colour. The terminal layout without colour, under `NO_COLOR` for example, is the same text. `--json` output never changes.
-
-Colour depth: once colour is on, its depth follows the stream it is written to. A `FORCE_COLOR` level decides it first: `1` for the 16 ANSI colours, `2` for 256 colours, `3` for truecolor. Otherwise a terminal gets the depth Node reports for it (`getColorDepth`), at least the 16 colours, and a stream that is not a terminal, coloured by `--color` or a `FORCE_COLOR` without a level, gets the 16 colours. stdout and stderr are judged each on their own. Truecolor and 256 colours show the palette below; the 16 colours leave the exact shade to the terminal's theme.
-
-`BRUISE_COLOR=16` keeps the 16-colour roles whatever the terminal supports, for a light terminal background where the palette's light shades lack contrast. It never turns colour on by itself.
-
-Colour never carries meaning alone: severity labels such as `[medium 55]`, statuses and counts are always in the text.
-
-| Role | Truecolor | 256 colours | 16 colours | Used for |
-| --- | --- | --- | --- | --- |
-| brand | `#B49FFD` | 147 | magenta | survived mutants, finding counts, a Result line with findings |
-| title | `#B49FFD`, bold | 147, bold | bold magenta | the name in the header, section titles |
-| severity high | `#B49FFD`, bold | 147, bold | bold magenta | `[high ...]`, score 70 or more |
-| severity medium | `#60A5FA` | 75 | blue | `[medium ...]`, score 50 to 69 |
-| severity low | `#FACC15` | 220 | yellow | `[low ...]`, score below 50 |
-| good | `#84CC16` | 112 | green | killed, handled, the verdict of a handled fault site, completed, a clean Result line |
-| warning | `#FACC15` | 220 | yellow | partial, not tested, excluded, inconclusive, budget-exhausted |
-| error | `#F87171` | 203 | red | exit 2, a tool error, a failed phase |
-| secondary | `#9CA3AF` | 248 | dim | the tagline, finding reasons, handled fault sites, the summary box border, the progress bar track |
-| progress | `#B49FFD` | 147 | magenta | the spinner and the progress bar fill |
-
-The 256-colour value is the nearest entry of the 6x6x6 colour cube or the grayscale ramp. The Result line is bold in its outcome's colour, with "coverage complete" in green and "coverage partial" in yellow. Palette for the website and other material:
-
-| Name | Hex |
-| --- | --- |
-| brand violet | `#8B5CF6` |
-| brand violet on dark, for text | `#B49FFD` |
-| deep plum | `#6D28D9` |
-| bruise blue | `#60A5FA` |
-| healing green | `#84CC16` |
-| healing yellow | `#FACC15` |
-| error red | `#F87171` |
-| dim grey | `#9CA3AF` |
-
-## Run status
-
-| Status | Meaning | Exit code |
-| --- | --- | --- |
-| `completed` | Everything in scope was checked, apart from invalid mutants excluded because at least one valid mutant ran. The only status the text report calls clean. The Result line then says "coverage complete" and notes the excluded invalid mutants, as in "3 invalid mutants excluded". | 0, or 1 with findings |
-| `partial` | Something in scope was not checked, but the run checked something else. The report lists every gap. | 0 or 1 by findings; 2 with `--strict` |
-| `inconclusive` | A phase failed, or nothing in scope could be checked, for example when every mutant was invalid ("no mutant in scope could run"). | 2 |
-| `nothing-checkable` | Source was in scope, but the change produces no mutant at this level and makes no outgoing call, as with a change to types or comments. | 0; 2 with `--strict` |
-| `nothing-in-scope` | The branch changed no TypeScript source or test file. | 0 |
-| `error` | The run could not be carried out: not a git repository, missing base ref, no Vitest config, an unsupported Vitest, bad arguments. | 2 |
-
-Gaps that make a run partial include call sites over the preset cap, a budget that ran out after some results, a test file that replaces `fetch`, a call site with no verdict, invalid mutants when no valid mutant ran, and a changed call that no test reaches. Invalid mutants alongside at least one valid mutant are not a gap: they are still listed with their reason, and the summary counts them as excluded.
-
-## Exit codes
 
 | Code | Meaning |
 | --- | --- |
@@ -382,7 +63,13 @@ Gaps that make a run partial include call sites over the preset cap, a budget th
 | 1 | At least one finding that is not ignored, and the run is `completed` or `partial`. |
 | 2 | The run is `inconclusive` or `error`; with `--strict`, also `partial` or `nothing-checkable`. |
 
-## Known limits
+- `--strict`: exit 2 whenever anything in scope was not checked.
+- `--json` prints a report with `"schemaVersion": 1`. The version is raised on any change that removes, renames or retypes a field; new fields may appear without a version change. See [JSON report fields](https://github.com/towa0/bruise/blob/main/docs/reference.md#json-report-fields-schema-version-1).
+- Baseline: `bruise baseline --level <name>` runs the same check as `bruise run` with the same flags, prints its report, and writes the current findings to `bruise-baseline.json` at the repository root. Commit that file; it is not under `.bruise/`. An ignored finding never counts toward the exit code, and it is always reported. See [Baseline and ignores](https://github.com/towa0/bruise/blob/main/docs/reference.md#baseline-and-ignores).
+- Inline ignores: a `// bruise-ignore: <reason>` comment on the line directly above a statement sets aside the findings inside that statement, nested statements included, for both mutants and fault call sites. The reason is required.
+- Plan: `--plan` takes the same flags as a run, runs no mutant, no test and no fault, and writes nothing to the working tree. See [Plan](https://github.com/towa0/bruise/blob/main/docs/reference.md#plan).
+
+## Soft spots we know about
 
 - Vitest only: Jest, Mocha, node:test and other runners are not supported.
 - TypeScript projects only.
@@ -409,3 +96,20 @@ Gaps that make a run partial include call sites over the preset cap, a budget th
 - When deciding whether to test static mutants at Shake, the test baseline is not known yet, so only the 20-line limit applies.
 - A baseline entry hashes the innermost statement, so for a mutant in an `if` condition, any change to the `if` statement, its body included, invalidates the entry. Two identical mutants in one statement share one entry.
 - A fault baseline entry only becomes stale when its function's call is faulted again; an entry for a function that no test reaches any more stays until it is removed by hand.
+
+## Reference
+
+[docs/reference.md](https://github.com/towa0/bruise/blob/main/docs/reference.md) has the rest:
+
+- [Usage and every option](https://github.com/towa0/bruise/blob/main/docs/reference.md#usage)
+- [Plan](https://github.com/towa0/bruise/blob/main/docs/reference.md#plan) and [Presets](https://github.com/towa0/bruise/blob/main/docs/reference.md#presets)
+- [Seed](https://github.com/towa0/bruise/blob/main/docs/reference.md#seed)
+- [Baseline and ignores](https://github.com/towa0/bruise/blob/main/docs/reference.md#baseline-and-ignores)
+- [Verdicts](https://github.com/towa0/bruise/blob/main/docs/reference.md#verdicts) and [Fault kinds](https://github.com/towa0/bruise/blob/main/docs/reference.md#fault-kinds)
+- [Output](https://github.com/towa0/bruise/blob/main/docs/reference.md#output), with the [JSON report fields](https://github.com/towa0/bruise/blob/main/docs/reference.md#json-report-fields-schema-version-1)
+- [Terminal output](https://github.com/towa0/bruise/blob/main/docs/reference.md#terminal-output), with the colour roles and the palette
+- [Run status](https://github.com/towa0/bruise/blob/main/docs/reference.md#run-status) and [Exit codes](https://github.com/towa0/bruise/blob/main/docs/reference.md#exit-codes)
+
+## License
+
+[MIT](https://github.com/towa0/bruise/blob/main/LICENSE)
