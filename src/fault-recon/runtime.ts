@@ -10,7 +10,7 @@ import { installCallCapture, type CallMetadata } from '../fault-injector/call-ca
 import { installBlackHole } from '../fault-injector/interception.js';
 import { parseStack, targetsSite } from './call-site.js';
 import { createPatchGuard, patchedSince, testEnvironmentName } from './conflicts.js';
-import { raisedInProject, traceFailure } from './failure.js';
+import { constructedInProject, traceFailure } from './failure.js';
 import { startInjection, type LateEscape } from './inject-session.js';
 import type { FaultMode, HeldObservation, InjectedCall, RuntimeConfig, RuntimeEvent } from './protocol.js';
 
@@ -153,7 +153,7 @@ function startFault(mode: FaultMode, onLateEscape: LateEscape): Session {
       const reason: unknown = signal?.aborted === true ? signal.reason : undefined;
       for (const error of [reason, observation.rawError, ...observation.emittedErrors]) {
         if (typeof error !== 'object' || error === null || isSentinel(error) || abortErrors.has(error)) continue;
-        if (error === reason || leadsTo(error, reason) || !raisedInProject(error, mode.targetRoot)) abortErrors.set(error, owner);
+        if (error === reason || leadsTo(error, reason) || !constructedInProject(error, mode.targetRoot)) abortErrors.set(error, owner);
       }
     }
   }

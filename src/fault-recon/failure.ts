@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { isTestFile, toPosix, WORK_DIR_NAME, type FailureEvidence } from '../core/index.js';
-import { parseStack } from './call-site.js';
+import { parseStack, type StackFrame } from './call-site.js';
 
 const MAX_CAUSE_DEPTH = 5;
 const MAX_ERROR_LENGTH = 200;
@@ -12,11 +12,7 @@ interface Raised {
   readonly at: string | null;
 }
 
-function raisedBy(error: object, targetRoot: string): Raised {
-  const { stack } = error as { stack?: unknown };
-  if (typeof stack !== 'string') return { origin: 'other', at: null };
-  const frame = parseStack(stack)[0];
-  if (frame === undefined) return { origin: 'other', at: null };
+function originOf(frame: StackFrame, targetRoot: string): Raised {
   const file = toPosix(path.relative(targetRoot, frame.file));
   if (file === '' || file.startsWith('..') || path.isAbsolute(file)) return { origin: 'other', at: null };
   const segments = file.split('/');
@@ -24,9 +20,32 @@ function raisedBy(error: object, targetRoot: string): Raised {
   return isTestFile(file) ? { origin: 'test', at: null } : { origin: 'project', at: `${file}:${frame.line}` };
 }
 
-/** Whether project source, not a test, a dependency or the runtime, raised the error, judged by the first file frame of its stack. */
-export function raisedInProject(error: object, targetRoot: string): boolean {
-  return raisedBy(error, targetRoot).origin === 'project';
+function stackOf(error: object): string | null {
+  const { stack } = error as { stack?: unknown };
+  return typeof stack === 'string' ? stack : null;
+}
+
+/** Judged by the first file frame of the error's stack, the rule for an error that does not lead to the fault. */
+function raisedBy(error: object, targetRoot: string): Raised {
+  const stack = stackOf(error);
+  const frame = stack === null ? undefined : parseStack(stack)[0];
+  return frame === undefined ? { origin: 'other', at: null } : originOf(frame, targetRoot);
+}
+
+/**
+ * Judged by the innermost frame of the error's own stack, where it was constructed. A runtime frame, an async caller
+ * frame or no frame at all means the runtime or a dependency built it, even when project frames follow.
+ */
+function constructedBy(error: object, targetRoot: string): Raised {
+  const stack = stackOf(error);
+  const first = stack?.split('\n').find((line) => /^\s*at /.test(line));
+  if (first === undefined || /^\s*at async /.test(first)) return { origin: 'other', at: null };
+  const frame = parseStack(first)[0];
+  return frame === undefined ? { origin: 'other', at: null } : originOf(frame, targetRoot);
+}
+
+export function constructedInProject(error: object, targetRoot: string): boolean {
+  return constructedBy(error, targetRoot).origin === 'project';
 }
 
 export function errorLine(error: unknown): string {
@@ -43,8 +62,9 @@ export interface TracedFailure {
 }
 
 /**
- * Judges a failure by its error: the fault's own error, or one wrapping it that no project or test code
- * raised, escaped; an error project code or the test raised says the fault was dealt with before it.
+ * Judges a failure by its error. The fault's own error, found by identity along the cause chain, escaped unless
+ * an error in front of it was constructed in project or test code; that says the fault was dealt with before it.
+ * An error that does not lead to the fault is judged by the first file frame of its stack.
  */
 export function traceFailure(
   error: unknown,
@@ -53,15 +73,20 @@ export function traceFailure(
   isFaultError: (value: object) => boolean,
 ): TracedFailure {
   const evidence = { via, error: errorLine(error), raisedAt: null };
+  const chain: object[] = [];
   let current: unknown = error;
-  for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth += 1) {
-    if (typeof current !== 'object' || current === null) break;
-    if (isFaultError(current)) return { evidence: { ...evidence, kind: 'fault-escaped' }, faultError: current };
-    if ((current as { name?: unknown }).name === 'AssertionError') return { evidence: { ...evidence, kind: 'raised-by-test' }, faultError: null };
-    const raised = raisedBy(current, targetRoot);
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH && typeof current === 'object' && current !== null; depth += 1) {
+    chain.push(current);
+    current = (current as { cause?: unknown }).cause;
+  }
+  const faultAt = chain.findIndex(isFaultError);
+  const judge = faultAt === -1 ? raisedBy : constructedBy;
+  for (const [index, link] of chain.entries()) {
+    if (index === faultAt) return { evidence: { ...evidence, kind: 'fault-escaped' }, faultError: link };
+    if ((link as { name?: unknown }).name === 'AssertionError') return { evidence: { ...evidence, kind: 'raised-by-test' }, faultError: null };
+    const raised = judge(link, targetRoot);
     if (raised.origin === 'project') return { evidence: { ...evidence, kind: 'raised-by-project', raisedAt: raised.at }, faultError: null };
     if (raised.origin === 'test') return { evidence: { ...evidence, kind: 'raised-by-test' }, faultError: null };
-    current = (current as { cause?: unknown }).cause;
   }
   return { evidence: { ...evidence, kind: 'unattributed' }, faultError: null };
 }
