@@ -4,7 +4,7 @@ import { EXIT_CLEAN, EXIT_INCONCLUSIVE, exitCodeOf, runBruise, type RunOptions, 
 import { exitCodeOfPlan, planRun, type PlanOptions, type RunPlan } from '../plan/index.js';
 import { startProgress, type ProgressDisplay } from '../progress/terminal.js';
 import { renderJson, renderPlanJson, renderPlanText, renderText } from '../reporter/index.js';
-import { colorEnabled, type Env } from '../terminal/color.js';
+import { colorDepth, type Env } from '../terminal/color.js';
 import { renderHeader, showHeader } from '../terminal/header.js';
 import { themeFor } from '../terminal/theme.js';
 import { renderFancyText } from '../terminal/report.js';
@@ -18,6 +18,9 @@ export interface CliTerminal {
   readonly env: Env;
   stdoutColumns(): number;
   stderrColumns(): number;
+  /** The colours the stream can show, as tty.WriteStream.getColorDepth reports them; 1 when it is not a TTY. */
+  stdoutColorDepth(): number;
+  stderrColorDepth(): number;
   /** Returns a function that stops listening. */
   onResize(listener: () => void): () => void;
   /** Runs `restore` on process exit, Ctrl-C and termination; returns a function that stops that. */
@@ -36,6 +39,8 @@ const PIPED: CliTerminal = {
   env: {},
   stdoutColumns: () => 80,
   stderrColumns: () => 80,
+  stdoutColorDepth: () => 1,
+  stderrColorDepth: () => 1,
   onResize: () => () => undefined,
   onExit: () => () => undefined,
 };
@@ -51,7 +56,7 @@ function progressOn(io: CliIo, terminal: CliTerminal, color: boolean | undefined
       setInterval: (callback, ms) => setInterval(callback, ms).unref(),
       clearInterval: (handle) => clearInterval(handle as NodeJS.Timeout),
     },
-    themeFor(colorEnabled({ flag: color, env: terminal.env, isTTY: true })),
+    themeFor(colorDepth({ flag: color, env: terminal.env, isTTY: true, streamDepth: terminal.stderrColorDepth() })),
   );
 }
 
@@ -91,7 +96,7 @@ export async function runCli(argv: readonly string[], io: CliIo, deps: Partial<C
   const { options } = parsed;
   const terminal = io.terminal ?? PIPED;
   if (showHeader({ stderrIsTTY: terminal.stderrIsTTY, json: options.json, banner: options.banner, env: terminal.env })) {
-    io.stderr(renderHeader(version(), themeFor(colorEnabled({ flag: options.color, env: terminal.env, isTTY: true }))));
+    io.stderr(renderHeader(version(), themeFor(colorDepth({ flag: options.color, env: terminal.env, isTTY: true, streamDepth: terminal.stderrColorDepth() }))));
   }
   if (options.plan) {
     let planned: RunPlan;
@@ -129,7 +134,7 @@ export async function runCli(argv: readonly string[], io: CliIo, deps: Partial<C
   }
   progress?.stop();
   const exit = { strict: options.strict };
-  const theme = themeFor(colorEnabled({ flag: options.color, env: terminal.env, isTTY: terminal.stdoutIsTTY }));
+  const theme = themeFor(colorDepth({ flag: options.color, env: terminal.env, isTTY: terminal.stdoutIsTTY, streamDepth: terminal.stdoutColorDepth() }));
   const fancy = terminal.stdoutIsTTY || theme.enabled;
   io.stdout(
     options.json

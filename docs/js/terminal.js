@@ -7,25 +7,24 @@ const SPINNER = ['|', '/', '-', '\\'];
 
 const S = (text, role = '') => [text, role];
 
-const box = (() => {
-  const rows = [
-    [S('Summary', 't-title')],
-    [S('Mutants  '), S('killed 41', 't-good'), S(', '), S('survived 28', 't-brand'), S(', '), S('invalid 39 (excluded)', 't-warn')],
-    [S('Faults   blackhole: '), S('handled 4', 't-good'), S(', '), S('findings 3', 't-brand'), S(', '), S('inconclusive 1', 't-warn')],
-    [S('         http-500: '), S('handled 6', 't-good'), S(', '), S('findings 2', 't-brand'), S(', inconclusive 0')],
-    [S('Time     251.3 s of 300.0 s')],
-  ];
-  const width = Math.max(...rows.map((row) => row.reduce((n, [text]) => n + text.length, 0)));
-  const rule = [S(`+${'-'.repeat(width + 2)}+`, 't-dim')];
-  return [
-    rule,
-    ...rows.map((row) => {
-      const length = row.reduce((n, [text]) => n + text.length, 0);
-      return [S('| ', 't-dim'), ...row, S(`${' '.repeat(width - length)} |`, 't-dim')];
-    }),
-    rule,
-  ];
-})();
+const PHASE = [S('== Mutation phase, budget 210.0 s ==', 't-title')];
+
+const SUMMARY = [
+  [S('Summary', 't-title')],
+  [S('Mutants  '), S('killed 41', 't-good'), S(', '), S('survived 28', 't-brand'), S(', '), S('invalid 39 (excluded)', 't-warn')],
+  [S('Faults   blackhole: '), S('handled 4', 't-good'), S(', '), S('findings 3', 't-brand'), S(', '), S('inconclusive 1', 't-warn')],
+  [S('         http-500: '), S('handled 6', 't-good'), S(', '), S('findings 2', 't-brand'), S(', inconclusive 0')],
+  [S('Time     251.3 s of 300.0 s')],
+];
+
+const width = (segments) => segments.reduce((n, [text]) => n + text.length, 0);
+
+function summary(columns) {
+  const inner = Math.max(...SUMMARY.map(width));
+  if (inner + 4 > columns) return SUMMARY;
+  const rule = [S(`+${'-'.repeat(inner + 2)}+`, 't-dim')];
+  return [rule, ...SUMMARY.map((row) => [S('| ', 't-dim'), ...row, S(`${' '.repeat(inner - width(row))} |`, 't-dim')]), rule];
+}
 
 const REPORT = [
   [S('Findings, most severe first:', 't-title')],
@@ -52,11 +51,13 @@ const REPORT = [
   [S('  in fetchPriceZones, faults (blackhole): the fault window (2000 ms) ended while the code was still working; not observed')],
   [S('  ...', 't-dim')],
   [],
-  ...box,
 ];
 
 function render(segments) {
   const line = document.createElement('span');
+  line.className = 'term-line';
+  const lead = (segments[0]?.[0] ?? '').match(/^ */)[0].length;
+  line.style.setProperty('--hang', `${lead + 2}ch`);
   for (const [text, role] of segments) {
     if (!role) {
       line.append(text);
@@ -67,7 +68,6 @@ function render(segments) {
     span.textContent = text;
     line.append(span);
   }
-  line.append('\n');
   return line;
 }
 
@@ -91,24 +91,41 @@ export function initTerminal(figure) {
   };
   let run = null;
 
+  let playing = false;
+
+  function columns() {
+    const probe = document.createElement('span');
+    probe.textContent = '0'.repeat(10);
+    body.append(probe);
+    const ch = probe.getBoundingClientRect().width / 10;
+    probe.remove();
+    const style = getComputedStyle(body);
+    const room = body.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return ch > 0 ? Math.floor(room / ch) : 80;
+  }
+
+  function report() {
+    return [...REPORT, ...summary(columns())];
+  }
+
   function finalState() {
-    body.replaceChildren(...header(), ...REPORT.map(render), caret());
+    body.replaceChildren(...header(), render(PHASE), render([]), ...report().map(render), caret());
   }
 
   async function play(current) {
     body.replaceChildren();
     const typed = document.createElement('span');
-    body.append(render([S('$ ', 't-dim')]));
-    body.firstChild.lastChild.before(typed);
+    const promptLine = render([S('$ ', 't-dim')]);
     const cursor = caret();
-    body.append(cursor);
+    promptLine.append(typed, cursor);
+    body.append(promptLine);
     for (let i = 1; i <= PROMPT.length; i++) {
       typed.textContent = PROMPT.slice(0, i);
       await wait(32, current);
     }
     cursor.remove();
     body.append(...header().slice(1));
-    body.append(render([S('== Mutation phase, budget 210.0 s ==', 't-title')]));
+    body.append(render(PHASE));
     let line = render(status(0, 0));
     body.append(line);
     let tick = 0;
@@ -128,7 +145,7 @@ export function initTerminal(figure) {
     line.replaceWith(full);
     await wait(300, current);
     full.replaceWith(render([]));
-    for (const segments of REPORT) {
+    for (const segments of report()) {
       body.append(render(segments));
       await wait(segments.length ? 55 : 20, current);
     }
@@ -137,12 +154,27 @@ export function initTerminal(figure) {
 
   function start() {
     run = newRun(run);
+    playing = false;
     if (reduced()) {
       finalState();
       return;
     }
-    play(run).catch(() => {});
+    playing = true;
+    const current = run;
+    play(current).then(
+      () => {
+        if (run === current) playing = false;
+      },
+      () => {},
+    );
   }
+
+  let lastColumns = 0;
+  new ResizeObserver(() => {
+    const now = columns();
+    if (now !== lastColumns && !playing) finalState();
+    lastColumns = now;
+  }).observe(body);
 
   finalState();
   figure.querySelector('#term-replay').addEventListener('click', start);

@@ -9,6 +9,8 @@ const terminal: CliTerminal = {
   env: process.env,
   stdoutColumns: () => process.stdout.columns,
   stderrColumns: () => process.stderr.columns,
+  stdoutColorDepth: () => (process.stdout.isTTY ? process.stdout.getColorDepth() : 1),
+  stderrColorDepth: () => (process.stderr.isTTY ? process.stderr.getColorDepth() : 1),
   onResize(listener) {
     process.stderr.on('resize', listener);
     return () => process.stderr.off('resize', listener);

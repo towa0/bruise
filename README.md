@@ -329,25 +329,31 @@ When stdout or stderr is not a terminal, as in CI logs, pipes and redirects, bru
 
 Colour: `--color` colours the report even when stdout is not a terminal, and then uses the terminal layout; `--no-color` turns colour off, and the two cannot be combined. Without either flag, `FORCE_COLOR` (any value but `0` or `false`) forces colour, `NO_COLOR` or `TERM=dumb` turns it off, and otherwise only a terminal gets colour. The terminal layout without colour, under `NO_COLOR` for example, is the same text. `--json` output never changes.
 
-Colour uses the 16 basic ANSI colours only, so the terminal's own theme decides the exact shade and keeps contrast on dark and light backgrounds. Colour never carries meaning alone: severity labels such as `[medium 55]`, statuses and counts are always in the text.
+Colour depth: once colour is on, its depth follows the stream it is written to. A `FORCE_COLOR` level decides it first: `1` for the 16 ANSI colours, `2` for 256 colours, `3` for truecolor. Otherwise a terminal gets the depth Node reports for it (`getColorDepth`), at least the 16 colours, and a stream that is not a terminal, coloured by `--color` or a `FORCE_COLOR` without a level, gets the 16 colours. stdout and stderr are judged each on their own. Truecolor and 256 colours show the palette below; the 16 colours leave the exact shade to the terminal's theme.
 
-| Role | Colour | Used for |
-| --- | --- | --- |
-| brand | magenta; bold for titles | the name in the header, section titles, survived mutants, finding counts, a Result line with findings |
-| severity high | bold magenta | `[high ...]`, score 70 or more |
-| severity medium | blue | `[medium ...]`, score 50 to 69 |
-| severity low | yellow | `[low ...]`, score below 50 |
-| good | green | killed, handled, the verdict of a handled fault site, completed, a clean Result line |
-| warning | yellow | partial, not tested, excluded, inconclusive, budget-exhausted |
-| error | red | exit 2, a tool error, a failed phase |
-| secondary | dim | the tagline, finding reasons, handled fault sites, the summary box border, the progress bar track |
-| progress | magenta | the spinner and the progress bar fill |
+`BRUISE_COLOR=16` keeps the 16-colour roles whatever the terminal supports, for a light terminal background where the palette's light shades lack contrast. It never turns colour on by itself.
 
-The Result line is bold in its outcome's colour, with "coverage complete" in green and "coverage partial" in yellow. Palette for the website and other material, for reference only; the CLI itself uses the ANSI colours above:
+Colour never carries meaning alone: severity labels such as `[medium 55]`, statuses and counts are always in the text.
+
+| Role | Truecolor | 256 colours | 16 colours | Used for |
+| --- | --- | --- | --- | --- |
+| brand | `#B49FFD` | 147 | magenta | survived mutants, finding counts, a Result line with findings |
+| title | `#B49FFD`, bold | 147, bold | bold magenta | the name in the header, section titles |
+| severity high | `#B49FFD`, bold | 147, bold | bold magenta | `[high ...]`, score 70 or more |
+| severity medium | `#60A5FA` | 75 | blue | `[medium ...]`, score 50 to 69 |
+| severity low | `#FACC15` | 220 | yellow | `[low ...]`, score below 50 |
+| good | `#84CC16` | 112 | green | killed, handled, the verdict of a handled fault site, completed, a clean Result line |
+| warning | `#FACC15` | 220 | yellow | partial, not tested, excluded, inconclusive, budget-exhausted |
+| error | `#F87171` | 203 | red | exit 2, a tool error, a failed phase |
+| secondary | `#9CA3AF` | 248 | dim | the tagline, finding reasons, handled fault sites, the summary box border, the progress bar track |
+| progress | `#B49FFD` | 147 | magenta | the spinner and the progress bar fill |
+
+The 256-colour value is the nearest entry of the 6x6x6 colour cube or the grayscale ramp. The Result line is bold in its outcome's colour, with "coverage complete" in green and "coverage partial" in yellow. Palette for the website and other material:
 
 | Name | Hex |
 | --- | --- |
 | brand violet | `#8B5CF6` |
+| brand violet on dark, for text | `#B49FFD` |
 | deep plum | `#6D28D9` |
 | bruise blue | `#60A5FA` |
 | healing green | `#84CC16` |

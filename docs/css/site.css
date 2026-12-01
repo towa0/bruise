@@ -626,8 +626,9 @@ h2 em { letter-spacing: -.02em; padding-right: .02em; }
 .term-dots i { width: .6rem; height: .6rem; border-radius: 50%; background: var(--line-strong); }
 .term-body {
   font-family: var(--mono); font-size: clamp(.6rem, 2.35vw, .8rem); line-height: 1.75;
-  padding: 1.1rem 1.1rem 4.5rem; min-height: 38rem; overflow-x: auto; white-space: pre; color: var(--text);
+  padding: 1.1rem 1.1rem 4.5rem; min-height: 38rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text);
 }
+.term-line { display: block; min-height: 1.75em; padding-left: var(--hang, 2ch); text-indent: calc(-1 * var(--hang, 2ch)); }
 .term-body:focus-visible { outline-offset: -3px; }
 .term-replay { position: absolute; right: 1rem; bottom: 1rem; }
 .t-title, .t-high { color: var(--violet-text); font-weight: 700; }
