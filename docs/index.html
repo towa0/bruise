@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bruise: find the soft spots in your tests</title>
+<meta name="description" content="bruise checks the code a branch changed in a TypeScript project tested with Vitest: mutation testing on the changed lines, and fault injection on the outgoing fetch, http and https calls they make.">
+<link rel="canonical" href="https://towa0.github.io/bruise/">
+<meta name="theme-color" content="#0B0713">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="bruise: find the soft spots in your tests">
+<meta property="og:description" content="Mutation testing and fault injection, limited to what the diff touched. TypeScript and Vitest.">
+<meta property="og:url" content="https://towa0.github.io/bruise/">
+<meta property="og:image" content="https://towa0.github.io/bruise/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The word bruise over a violet bruise fading to green, with the tagline find the soft spots in your tests.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="bruise: find the soft spots in your tests">
+<meta name="twitter:description" content="Mutation testing and fault injection, limited to what the diff touched. TypeScript and Vitest.">
+<meta name="twitter:image" content="https://towa0.github.io/bruise/og.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/site.css">
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="skin" aria-hidden="true"></div>
+
+<nav class="days" aria-label="Healing stages">
+  <ol>
+    <li data-day="0"><a href="#top">day 0</a></li>
+    <li data-day="3"><a href="#questions">day 3</a></li>
+    <li data-day="7"><a href="#output">day 7</a></li>
+    <li data-day="10"><a href="#limits">day 10</a></li>
+  </ol>
+  <span class="days-fill" aria-hidden="true"></span>
+</nav>
+
+<header class="hero" id="top" data-stage="0">
+  <div class="hero-blob">
+    <canvas id="blob" aria-hidden="true"></canvas>
+    <button class="blob-poke" type="button" id="blob-poke">Poke it</button>
+  </div>
+  <div class="hero-copy">
+    <p class="eyebrow">TypeScript, Vitest, your branch</p>
+    <h1 class="wordmark" aria-label="bruise"><span aria-hidden="true">b</span><span aria-hidden="true">r</span><span aria-hidden="true">u</span><span aria-hidden="true">i</span><span aria-hidden="true">s</span><span aria-hidden="true">e</span></h1>
+    <p class="tagline">find the <em>soft</em> spots in your tests</p>
+    <p class="lede">Checks the code a branch changed. Mutates the changed lines to see if the tests notice, and fails the outgoing calls to see if the code survives. Within a fixed time budget, only what the diff touched.</p>
+    <div class="install">
+      <code id="install-line">npx bruise run --level prod</code>
+      <button type="button" class="copy" data-copy="install-line"><span class="copy-label">Copy</span></button>
+    </div>
+    <ul class="links">
+      <li><a class="btn" href="https://github.com/towa0/bruise">GitHub</a></li>
+      <li><a class="btn btn-quiet" href="https://www.npmjs.com/package/bruise">npm</a></li>
+    </ul>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="section" id="questions" data-stage="1" aria-labelledby="q-title">
+  <p class="kicker">Two questions</p>
+  <h2 id="q-title">Asked of the <em>diff</em>, nothing else.</h2>
+  <div class="cards">
+    <article class="card reveal">
+      <p class="card-tag">mutation phase</p>
+      <h3>Do the tests catch bugs?</h3>
+      <p>It mutates the changed lines with Stryker and reports the mutants the tests let through.</p>
+    </article>
+    <article class="card card-blue reveal">
+      <p class="card-tag">fault phase</p>
+      <h3>Does the code survive dependency failure?</h3>
+      <p>It faults the outgoing <code>fetch</code>, <code>http</code> and <code>https</code> calls the changed code makes during the test run, one fault kind at a time.</p>
+    </article>
+  </div>
+</section>
+
+<section class="section" id="scope" data-stage="1" aria-labelledby="scope-title">
+  <p class="kicker">Scope and presets</p>
+  <h2 id="scope-title">Only what you <em>changed</em>.</h2>
+  <p class="intro">The branch is compared against its merge base with the base ref, <code>origin/main</code> unless you say otherwise. Uncommitted and untracked files count as part of the branch.</p>
+  <div class="scope-grid">
+    <figure class="diff reveal" data-preset="1" id="diff">
+      <figcaption class="diff-head"><span>src/discount.ts</span><span class="diff-base">against origin/main, through its merge base</span></figcaption>
+      <ol class="diff-lines">
+        <li class="ln"><code>import { taxRate } from './tax.js';</code></li>
+        <li class="ln"><code> </code></li>
+        <li class="ln fn"><code>export function discount(orderTotal: number): number {</code></li>
+        <li class="ln changed"><code>  if (orderTotal &gt; 120) {</code></li>
+        <li class="ln changed"><code>    return orderTotal * 0.1;</code></li>
+        <li class="ln fn"><code>  }</code></li>
+        <li class="ln fn"><code>  return 0;</code></li>
+        <li class="ln fn"><code>}</code></li>
+        <li class="ln"><code> </code></li>
+        <li class="ln"><code>export function withTax(amount: number): number {</code></li>
+        <li class="ln"><code>  return amount * (1 + taxRate);</code></li>
+        <li class="ln"><code>}</code></li>
+      </ol>
+      <p class="diff-legend"><span class="legend-item"><span class="key key-changed"></span>changed lines</span><span class="legend-item"><span class="key key-fn"></span>enclosing function, from Prod</span></p>
+    </figure>
+
+    <div class="presets reveal">
+      <fieldset class="preset-track" id="preset">
+        <legend>Preset</legend>
+        <div class="track">
+          <input type="radio" name="preset" id="p-poke" value="0" checked><label for="p-poke"><strong>Poke</strong><span>2 min</span></label>
+          <input type="radio" name="preset" id="p-prod" value="1"><label for="p-prod"><strong>Prod</strong><span>5 min</span></label>
+          <input type="radio" name="preset" id="p-shake" value="2"><label for="p-shake"><strong>Shake</strong><span>10 min</span></label>
+          <span class="thumb" aria-hidden="true"></span>
+        </div>
+      </fieldset>
+      <dl class="readout">
+        <div><dt>Budget</dt><dd><span class="num" data-k="budget">2</span> min</dd></div>
+        <div><dt>Mutation share</dt><dd><span class="num" data-k="share">70</span>%</dd></div>
+        <div><dt>Mutators</dt><dd><span class="num" data-k="mutators">6</span> of 17</dd></div>
+        <div><dt>Call sites faulted, at most</dt><dd><span class="num" data-k="sites">3</span></dd></div>
+        <div><dt>Tests per call site, at most</dt><dd><span class="num" data-k="tests">1</span></dd></div>
+        <div><dt>Mutation scope</dt><dd class="scope-text" data-k="scope">changed lines</dd></div>
+      </dl>
+      <div class="kinds">
+        <p class="kinds-title">Fault kinds, in run order</p>
+        <ul>
+          <li class="kind on" data-min="0">black hole</li>
+          <li class="kind" data-min="1">http-500</li>
+          <li class="kind" data-min="2">malformed-json</li>
+          <li class="kind" data-min="2">connection refused</li>
+        </ul>
+      </div>
+      <p class="note">Values from the preset table in the README. <code>--plan</code> prints the real mutant count and a time estimate for your diff.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="mutation" data-stage="2" aria-labelledby="mut-title">
+  <p class="kicker">Mutation phase</p>
+  <h2 id="mut-title">Mutants that <em>survive</em> leave a mark.</h2>
+  <p class="intro">Each mutant is a small bug in a changed line. The tests run against it. If they still pass, the bug got through.</p>
+  <div class="mut-grid">
+    <div class="mut-stage">
+      <figure class="code-card">
+        <figcaption>src/discount.ts <span class="illus">illustration</span></figcaption>
+        <pre class="code"><code><span class="cl">export function discount(orderTotal: number): number {</span>
+<span class="cl mut-line" id="mut-line">  <span class="mut-kw">if</span> (<span id="mut-cond">orderTotal <span class="mut-op">&gt;</span> 120</span>) {</span>
+<span class="cl">    return orderTotal * 0.1;</span>
+<span class="cl">  }</span>
+<span class="cl">  return 0;</span>
+<span class="cl">}</span></code></pre>
+      </figure>
+      <figure class="code-card tests">
+        <figcaption>src/discount.test.ts</figcaption>
+        <ul class="test-list">
+          <li><span class="t-dot"></span><code>discount(200)</code> is <code>20</code></li>
+          <li><span class="t-dot"></span><code>discount(50)</code> is <code>0</code></li>
+        </ul>
+        <p class="test-legend">Green: the test failed, so it caught the mutant. Grey: the test passed anyway.</p>
+      </figure>
+    </div>
+    <div class="mut-side">
+      <ol class="mutants" id="mutants" aria-live="polite"></ol>
+      <p class="finding" id="mut-finding" hidden><span class="sev sev-medium">[medium 55]</span> survived: EqualityOperator, <code>orderTotal &gt;= 120</code>. No test checks an order of exactly 120.</p>
+      <button type="button" class="btn btn-quiet replay" id="mut-replay">Replay</button>
+    </div>
+  </div>
+  <div class="tally reveal" id="tally">
+    <p class="tally-label">sample run, a real repo</p>
+    <dl>
+      <div class="t-killed"><dt>killed</dt><dd class="num" data-to="41">41</dd></div>
+      <div class="t-survived"><dt>survived</dt><dd class="num" data-to="28">28</dd></div>
+      <div class="t-invalid"><dt>invalid <span>(excluded)</span></dt><dd class="num" data-to="39">39</dd></div>
+    </dl>
+    <p class="note">Invalid mutants failed to compile or crashed the runner. When at least one valid mutant ran, they are listed with their first error line and excluded from coverage rather than counted as a gap.</p>
+  </div>
+</section>
+
+<section class="section" id="faults" data-stage="2" aria-labelledby="fault-title">
+  <p class="kicker">Fault phase</p>
+  <h2 id="fault-title">Then it cuts the <em>wire</em>.</h2>
+  <p class="intro">During the test run, each outgoing call the changed code makes gets one fault kind at a time. Pick a fault and a way of writing the call.</p>
+  <div class="fault-lab">
+    <div class="fault-controls">
+      <fieldset class="chips" id="fault-kind">
+        <legend>Fault kind</legend>
+        <input type="radio" name="fk" id="fk-bh" value="blackhole" checked><label for="fk-bh">black hole</label>
+        <input type="radio" name="fk" id="fk-500" value="http-500"><label for="fk-500">http 500</label>
+        <input type="radio" name="fk" id="fk-json" value="malformed-json"><label for="fk-json">malformed json</label>
+        <input type="radio" name="fk" id="fk-ref" value="connection-refused"><label for="fk-ref">connection refused</label>
+      </fieldset>
+      <fieldset class="chips" id="fault-style">
+        <legend>The call</legend>
+        <input type="radio" name="fs" id="fs-bare" value="bare" checked><label for="fs-bare">no timeout, no checks</label>
+        <input type="radio" name="fs" id="fs-abort" value="abort"><label for="fs-abort">timeout, no catch</label>
+        <input type="radio" name="fs" id="fs-guard" value="guard"><label for="fs-guard">timeout and try-catch</label>
+        <input type="radio" name="fs" id="fs-long" value="long"><label for="fs-long">5 s timeout and try-catch</label>
+      </fieldset>
+      <pre class="code fault-code" id="fault-code"></pre>
+    </div>
+    <div class="fault-view">
+      <div class="pipe" id="pipe" data-kind="blackhole">
+        <div class="node node-code"><span>your code</span></div>
+        <div class="wire"><span class="wire-line"></span><span class="packet" id="packet"></span><span class="wire-label" id="wire-label"></span></div>
+        <div class="node node-svc"><span>service</span></div>
+      </div>
+      <div class="window"><span class="window-label">fault window</span><span class="window-ms num" id="window-ms">2000</span><span class="window-unit">ms</span></div>
+      <div class="stamp-wrap" aria-live="polite" aria-atomic="true">
+        <p class="stamp" id="stamp"></p>
+        <p class="stamp-reason" id="stamp-reason"></p>
+      </div>
+      <p class="judge">bruise judges by the error that failed the test, not by whether the test passed.</p>
+      <button type="button" class="btn btn-quiet replay" id="fault-replay">Run again</button>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="output" data-stage="3" aria-labelledby="out-title">
+  <p class="kicker">Output</p>
+  <h2 id="out-title">A <em>real</em> report.</h2>
+  <p class="intro">A Prod run on a real repo, as a terminal shows it. Trimmed: file locations and most of the 28 survived mutants are left out.</p>
+  <figure class="term reveal">
+    <figcaption class="term-bar"><span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>sample run, a real repo</span></figcaption>
+    <pre class="term-body" id="term" tabindex="0" role="region" aria-label="Terminal output of a sample run"></pre>
+    <button type="button" class="btn btn-quiet replay term-replay" id="term-replay">Replay</button>
+  </figure>
+</section>
+
+<section class="section" id="ci" data-stage="3" aria-labelledby="ci-title">
+  <p class="kicker">CI</p>
+  <h2 id="ci-title">Built for the <em>pipeline</em>.</h2>
+  <div class="ci-grid">
+    <article class="ci reveal">
+      <h3>Exit codes</h3>
+      <dl class="codes">
+        <div><dt class="c0">0</dt><dd>No findings. Ignored findings do not count.</dd></div>
+        <div><dt class="c1">1</dt><dd>At least one finding that is not ignored.</dd></div>
+        <div><dt class="c2">2</dt><dd>Tool error, or the run is inconclusive.</dd></div>
+      </dl>
+      <p><code>--strict</code> exits 2 whenever anything in scope was not checked.</p>
+    </article>
+    <article class="ci reveal">
+      <h3><code>--json</code></h3>
+      <p>A report with <code>"schemaVersion": 1</code>. Fields are added, never removed, renamed or retyped without raising it.</p>
+    </article>
+    <article class="ci reveal">
+      <h3>Baseline</h3>
+      <p><code>bruise baseline</code> writes the current findings to <code>bruise-baseline.json</code>. Commit it. Ignored findings never count toward the exit code and are always reported.</p>
+    </article>
+    <article class="ci reveal">
+      <h3>Inline ignores</h3>
+      <p><code>// bruise-ignore: reason</code> on the line above a statement. The reason is required; without one it is reported as an <code>invalid-ignore</code> finding.</p>
+    </article>
+    <article class="ci reveal">
+      <h3><code>--plan</code></h3>
+      <p>Prints the files in scope, mutant counts, batches, changed outgoing calls and a time estimate. Runs no mutant, no test and no fault.</p>
+    </article>
+    <article class="ci reveal">
+      <h3><code>--seed</code></h3>
+      <p>When a cap or the budget forces a choice, the seed breaks ties. The same seed, diff and config give the same selection and order.</p>
+    </article>
+  </div>
+</section>
+
+<section class="section" id="limits" data-stage="4" aria-labelledby="lim-title">
+  <p class="kicker">Known limits</p>
+  <h2 id="lim-title">Soft spots we <em>know</em> about.</h2>
+  <ol class="limits">
+    <li class="limit reveal"><span class="sev sev-high">[high]</span><p>Vitest only: Jest, Mocha, node:test and other runners are not supported. TypeScript projects only.</p></li>
+    <li class="limit reveal"><span class="sev sev-medium">[medium]</span><p>Under the <code>happy-dom</code> environment the fault phase is inconclusive: happy-dom replaces <code>fetch</code> and <code>Request</code> with its own, which bruise cannot fault yet.</p></li>
+    <li class="limit reveal"><span class="sev sev-medium">[medium]</span><p>Only global <code>fetch</code> and the <code>node:http</code> and <code>node:https</code> request functions are faulted, including when a library calls them. Other transports, for example <code>undici.request</code>, raw <code>net</code> sockets or WebSockets, are not seen.</p></li>
+    <li class="limit reveal"><span class="sev sev-medium">[medium]</span><p>A fake injected in place of the HTTP client, such as a stub passed into a function or a test double for the client module, makes no real call, so there is no call site to fault.</p></li>
+    <li class="limit reveal"><span class="sev sev-low">[low]</span><p>Handled means only that the fault did not escape: a wrong fallback value is still handled.</p></li>
+    <li class="limit reveal"><span class="sev sev-low">[low]</span><p>Tests that assert only happy-path values fail under every fault, whatever the code did. bruise then judges by the error that failed the test, so it can tell a fault that escaped from one the code dealt with, but it cannot tell whether the code's fallback is right; that is for the project's own tests.</p></li>
+  </ol>
+  <p class="note">The full list is in the <a href="https://github.com/towa0/bruise#known-limits">README</a>.</p>
+</section>
+
+<section class="section start" id="start" data-stage="4" aria-labelledby="start-title">
+  <p class="kicker">Quick start</p>
+  <h2 id="start-title">Start <em>poking</em>.</h2>
+  <ol class="steps">
+    <li><p>Install it next to Vitest.</p><div class="install"><code id="s1">npm install --save-dev bruise</code><button type="button" class="copy" data-copy="s1"><span class="copy-label">Copy</span></button></div></li>
+    <li><p>See what a run would do, without running anything.</p><div class="install"><code id="s2">npx bruise run --plan --level poke</code><button type="button" class="copy" data-copy="s2"><span class="copy-label">Copy</span></button></div></li>
+    <li><p>Run it. The base ref must be available locally, for example <code>origin/main</code> after a fetch.</p><div class="install"><code id="s3">npx bruise run --level poke</code><button type="button" class="copy" data-copy="s3"><span class="copy-label">Copy</span></button></div></li>
+  </ol>
+  <p class="note">Node.js 22.12 or later on the 22 line, or Node.js 24. Vitest 4.1 or later, below 6, in the <code>node</code> or <code>jsdom</code> environment.</p>
+</section>
+
+</main>
+
+<footer class="footer" data-stage="5">
+  <p class="heal">Tests that survive <em>heal.</em></p>
+  <ul class="foot-links">
+    <li><a href="https://github.com/towa0/bruise">GitHub</a></li>
+    <li><a href="https://www.npmjs.com/package/bruise">npm</a></li>
+    <li><a href="https://github.com/towa0/bruise#readme">README</a></li>
+    <li><a href="https://github.com/towa0/bruise/blob/main/LICENSE">MIT License</a></li>
+  </ul>
+  <p class="credit">Built by <a href="https://kyranjanssen.com">Kyran Janssen</a>.</p>
+</footer>
+<p class="sr-only" id="announce" aria-live="polite"></p>
+</body>
+</html>

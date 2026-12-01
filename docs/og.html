@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>bruise social image</title>
+<style>
+@font-face { font-family: "Bricolage"; src: url("fonts/bricolage-grotesque.woff2") format("woff2"); font-weight: 200 800; }
+@font-face { font-family: "Instrument Serif"; src: url("fonts/instrument-serif-italic.woff2") format("woff2"); font-style: italic; }
+@font-face { font-family: "Martian Mono"; src: url("fonts/martian-mono.woff2") format("woff2"); font-weight: 100 800; }
+:root {
+  --ink: #0B0713; --violet: #8B5CF6; --plum: #6D28D9; --blue: #60A5FA; --green: #84CC16; --yellow: #FACC15; --dim: #9CA3AF; --text: #EDE9FE;
+}
+html, body { margin: 0; background: var(--ink); }
+.og {
+  position: relative; overflow: hidden; width: 1200px; height: 630px; box-sizing: border-box;
+  padding: 64px 72px; display: flex; flex-direction: column; justify-content: flex-end;
+  background:
+    radial-gradient(360px 330px at 900px 250px, color-mix(in oklab, var(--violet) 85%, var(--ink)), transparent 70%),
+    radial-gradient(470px 430px at 930px 280px, color-mix(in oklab, var(--blue) 40%, transparent), transparent 70%),
+    radial-gradient(620px 560px at 960px 330px, color-mix(in oklab, var(--green) 22%, transparent), transparent 72%),
+    radial-gradient(800px 700px at 1000px 380px, color-mix(in oklab, var(--yellow) 12%, transparent), transparent 75%),
+    var(--ink);
+  color: var(--text); font-family: "Bricolage", sans-serif;
+}
+.mark { font-size: 250px; font-weight: 800; font-variation-settings: "opsz" 96; letter-spacing: -.04em; line-height: .8; margin: 0 0 0 -10px; }
+.tag { margin: 28px 0 0; font-size: 46px; font-weight: 560; font-variation-settings: "opsz" 32; letter-spacing: -.02em; }
+.tag em { font-family: "Instrument Serif", serif; font-weight: 400; color: color-mix(in oklab, var(--violet) 55%, var(--text)); }
+.meta { position: absolute; top: 64px; left: 72px; font-family: "Martian Mono", monospace; font-size: 20px; color: var(--dim); letter-spacing: .02em; }
+</style>
+</head>
+<body>
+<div class="og">
+  <p class="meta">npx bruise run --level prod</p>
+  <p class="mark">bruise</p>
+  <p class="tag">find the <em>soft</em> spots in your tests</p>
+</div>
+</body>
+</html>
