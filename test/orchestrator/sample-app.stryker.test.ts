@@ -1,5 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
+import { runFaults } from '../../src/fault-run/index.js';
 import { exitCodeOf, runBruise } from '../../src/orchestrator/index.js';
+import { runMutation } from '../../src/stryker-adapter/index.js';
 import { createSampleApp, history, type SampleApp } from '../helpers/sample-app.js';
 
 const RUN_TIMEOUT_MS = 600_000;
@@ -62,6 +66,40 @@ it(
     const scores = result.findings.map((finding) => finding.severity.score);
     expect(scores).toEqual([...scores].sort((a, b) => b - a));
     expect(app.git('status', '--porcelain')).toBe('');
+  },
+  RUN_TIMEOUT_MS,
+);
+
+it(
+  'has removed the Stryker sandbox folder before the fault phase runs the target\'s own Vitest',
+  async () => {
+    app = createSampleApp();
+    history.clientChanges(app);
+    const sandboxRoot = path.join(app.dir, '.bruise-stryker');
+    const seen: { mutationBatches: number; presentAtFaultStart: boolean; presentAtFaultEnd: boolean }[] = [];
+    let mutationBatches = 0;
+    const result = await runBruise({
+      cwd: app.dir,
+      level: 'poke',
+      seed: 1,
+      deps: {
+        runMutation: async (request) => {
+          const mutation = await runMutation(request);
+          mutationBatches = mutation.batches.filter((batch) => batch.outcome === 'completed').length;
+          return mutation;
+        },
+        runFaults: async (request) => {
+          const presentAtFaultStart = fs.existsSync(sandboxRoot);
+          const faults = await runFaults(request);
+          seen.push({ mutationBatches, presentAtFaultStart, presentAtFaultEnd: fs.existsSync(sandboxRoot) });
+          return faults;
+        },
+      },
+    });
+
+    expect(result.error).toBeNull();
+    expect(seen).toEqual([{ mutationBatches: expect.any(Number) as number, presentAtFaultStart: false, presentAtFaultEnd: false }]);
+    expect(seen[0]?.mutationBatches).toBeGreaterThan(0);
   },
   RUN_TIMEOUT_MS,
 );

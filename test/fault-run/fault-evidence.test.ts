@@ -51,6 +51,10 @@ async function fault(functionName: string, kind: FaultKind, file = 'src/evidence
     deadlineMs: DEADLINE_MS,
     kind,
   });
+  const problems = run.tests.flatMap((entry) => (entry.problem === null ? [] : [`"${entry.test.name}": ${entry.problem}`]));
+  if (problems.length > 0) {
+    throw new Error(`the fault run of ${functionName} (${kind}) gave no usable observation (killed: ${String(run.killed)}): ${problems.join('; ')}`);
+  }
   return combineSite(site, run.tests, kind);
 }
 

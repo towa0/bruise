@@ -2,3 +2,4 @@ node_modules/
 dist/
 .bruise/
 AGENTS.local.md
+PLAN.local.md

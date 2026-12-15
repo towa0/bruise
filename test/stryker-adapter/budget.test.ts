@@ -90,7 +90,7 @@ describe('budget enforcement', () => {
   const grandchildren = (): number[] => fs.readFileSync(pidFile, 'utf8').split('\n').filter(Boolean).map(Number);
 
   it('kills a batch at the total budget and keeps every result already streamed', async () => {
-    const startedAt = performance.now();
+    const clock = manualClock();
     const result = await runMutation({
       targetRoot: repo.dir,
       ranges: [range('src/a.ts')],
@@ -98,14 +98,12 @@ describe('budget enforcement', () => {
       ignoreStatic: true,
       budgetMs: 1200,
       workerEntry: fakeWorker,
-      // The wall-time bounds are about the kill, so the count that sizes the concurrency is kept out of them.
+      clock,
+      onWorkerMessage: killOnResult(clock),
       countMutants: () => Promise.resolve([{ file: 'src/a.ts', mutants: 3, moduleLevel: 0, reason: null }]),
     });
-    const elapsedMs = performance.now() - startedAt;
 
-    expect(elapsedMs).toBeGreaterThanOrEqual(1150);
-    expect(elapsedMs).toBeLessThan(4000);
-    expect(result.batches).toMatchObject([{ outcome: 'killed-budget', planned: 3, tested: 1, files: ['src/a.ts'] }]);
+    expect(result.batches).toMatchObject([{ outcome: 'killed-budget', planned: 3, tested: 1, files: ['src/a.ts'], elapsedMs: 1200 }]);
     expect(result.mutants.map((mutant) => [mutant.replacement, mutant.status, mutant.statusReason])).toEqual([
       ['replacement 1', 'Killed', null],
       ['replacement 2', 'NotTested', 'not tested: budget'],
@@ -113,6 +111,7 @@ describe('budget enforcement', () => {
     ]);
     expect(result.notTested).toEqual({ reason: 'budget', mutants: 1, unplannedFiles: [] });
     expect(result.tests).toEqual([{ id: 'test/a.test.ts#a', name: 'a', file: 'test/a.test.ts' }]);
+    expect(await waitUntilDead(grandchildren())).toBe(true);
   });
 
   it('counts a mutant as not tested only when it is in scope and listed', async () => {
@@ -150,6 +149,7 @@ describe('budget enforcement', () => {
 
   it('reports each mutant in scope that gets a result, with the counted total, and not the ignored ones', async () => {
     const events: ProgressEvent[] = [];
+    const clock = manualClock();
     repo.write('src/a.ts', 'export const f = (a: number): boolean => a > 1;\nexport const B = 2;\n');
     await runMutation({
       targetRoot: repo.dir,
@@ -158,10 +158,13 @@ describe('budget enforcement', () => {
       ignoreStatic: true,
       budgetMs: 1200,
       workerEntry: fakeWorker,
+      clock,
+      onWorkerMessage: killOnResult(clock),
       onProgress: (event) => events.push(event),
     });
     expect(events).toEqual([{ type: 'mutant-tested', file: 'src/a.ts', status: 'Killed', tested: 1, total: expect.any(Number) as number, at: expect.any(Number) as number }]);
     expect(events[0]?.type === 'mutant-tested' && (events[0].total ?? 0) > 0).toBe(true);
+    expect(await waitUntilDead(grandchildren())).toBe(true);
   });
 
   it('kills the whole process tree, including processes the batch started', async () => {
@@ -276,8 +279,10 @@ describe('budget enforcement', () => {
       expect(before.status).toBe('');
       const seen: { scope: unknown; status: string; ignoreFile: string; sandboxes: string[] }[] = [];
       let pending: Promise<void> = Promise.resolve();
+      const clock = manualClock();
       await runMutation({
         ...request(),
+        clock,
         onWorkerMessage: (message) => {
           if (message.type !== 'plan') return;
           pending = (async () => {
@@ -287,24 +292,31 @@ describe('budget enforcement', () => {
               ignoreFile: fs.readFileSync(path.join(sandboxRoot(), '.gitignore'), 'utf8'),
               sandboxes: fs.readdirSync(sandboxRoot()).filter((entry) => entry.startsWith('sandbox-')),
             });
+            // The worker keeps running until this timer fires, so the folder is in use while the scope is read.
+            clock.fireNext();
           })();
         },
       });
       await pending;
       expect(seen).toEqual([{ scope: before.scope, status: '', ignoreFile: '*\n', sandboxes: ['sandbox-fake'] }]);
+      expect(await waitUntilDead(grandchildren())).toBe(true);
     });
 
     it('is removed when the budget kills the run, with the sandbox in it', async () => {
-      const result = await runMutation(request());
+      const clock = manualClock();
+      const result = await runMutation({ ...request(), clock, onWorkerMessage: killOnResult(clock) });
       expect(result.batches[0]?.outcome).toBe('killed-budget');
       expect(fs.existsSync(sandboxRoot())).toBe(false);
+      expect(await waitUntilDead(grandchildren())).toBe(true);
     });
 
     it('is removed when the run fails', async () => {
       // Recording a mutant of a file that is gone makes the run throw after the batch ended.
       process.env.BRUISE_FAKE_FILE = path.join(repo.dir, 'src/gone.ts');
-      await expect(runMutation({ ...request(), ranges: [range('src/gone.ts')] })).rejects.toThrow(/ENOENT/);
+      const clock = manualClock();
+      await expect(runMutation({ ...request(), ranges: [range('src/gone.ts')], clock, onWorkerMessage: killOnResult(clock) })).rejects.toThrow(/ENOENT/);
       expect(fs.existsSync(sandboxRoot())).toBe(false);
+      expect(await waitUntilDead(grandchildren())).toBe(true);
     });
 
     it('is removed with its leftovers from a crashed run when the next run starts', async () => {
@@ -312,14 +324,19 @@ describe('budget enforcement', () => {
       fs.writeFileSync(path.join(sandboxRoot(), 'sandbox-crashed', 'copy.ts'), 'export {};\n');
       fs.writeFileSync(path.join(sandboxRoot(), 'owner'), '2147483646\n');
       let leftover = true;
+      const clock = manualClock();
+      const killOnLast = killOnResult(clock);
       await runMutation({
         ...request(),
-        onWorkerMessage: () => {
+        clock,
+        onWorkerMessage: (message) => {
           leftover = fs.existsSync(path.join(sandboxRoot(), 'sandbox-crashed'));
+          killOnLast(message);
         },
       });
       expect(leftover).toBe(false);
       expect(fs.existsSync(sandboxRoot())).toBe(false);
+      expect(await waitUntilDead(grandchildren())).toBe(true);
     });
   });
 
