@@ -118,13 +118,13 @@ describe('stryker options', () => {
   if (batch === undefined) throw new Error('expected one batch');
   const input = { batch, ignoreStatic: true, checkerEnabled: true, pluginPath: '/plugin.js', configFile: '/target/.bruise/stryker.config.json' };
 
-  it('keeps every Stryker artifact inside .bruise and writes no reports', () => {
+  it('keeps every Stryker artifact in bruise folders and writes no reports', () => {
     const options = buildStrykerOptions({ ...input, preset: PRESETS[1] });
     expect(options).toMatchObject({
       configFile: '/target/.bruise/stryker.config.json',
-      tempDirName: '.bruise/stryker-tmp',
+      tempDirName: '.bruise-stryker',
       cleanTempDir: 'always',
-      ignorePatterns: ['.bruise'],
+      ignorePatterns: ['.bruise', '.bruise-stryker'],
       reporters: ['bruise-stream'],
       incremental: false,
       logLevel: 'off',

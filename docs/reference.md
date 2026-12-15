@@ -363,6 +363,25 @@ The 256-colour value is the nearest entry of the 6x6x6 colour cube or the graysc
 | error red | `#F87171` |
 | dim grey | `#9CA3AF` |
 
+## Files bruise writes
+
+bruise writes only to two folders at the target root, and both are removed or git-ignored so that `git status` and the diff scope never see them.
+
+- `.bruise/` holds the timings, the fault runs' scratch files and Stryker's empty config. It contains a `.gitignore` with `*` and stays between runs.
+- `.bruise-stryker/` holds Stryker's sandbox copy of the project during a mutation run. It sits one folder below the target root because Stryker rewrites a tsconfig's relative `extends` and `references` on the assumption that its sandbox is two folders deep, as in `.bruise-stryker/sandbox-x`; a deeper folder breaks a package that extends a config outside its own folder, as in a monorepo. The folder has a `.gitignore` with `*` and an `owner` file naming the bruise process. It is removed when the run ends, whether it finishes, is stopped by the budget or fails. A folder left by a crashed run is removed at the next start unless its owner process is still running; in that case the new run stops with an error naming it. A folder of that name that bruise did not create is never deleted.
+
+While a run is going, `.bruise-stryker/` holds copies of the project's test files. TypeScript ignores it, because `tsc` skips folders that start with a dot. Vitest's default `include` and ESLint's default file search do not: a Vitest or ESLint run of the target during a bruise run finds the copies unless its config excludes the folder:
+
+```ts
+// vitest.config.ts
+test: { exclude: [...configDefaults.exclude, '.bruise-stryker/**'] }
+```
+
+```js
+// eslint.config.js
+export default [{ ignores: ['.bruise-stryker/'] }];
+```
+
 ## Run status
 
 | Status | Meaning | Exit code |

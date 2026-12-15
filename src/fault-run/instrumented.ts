@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Writable } from 'node:stream';
 import type { Vite } from 'vitest/node';
-import { ensureWorkDir, realClearTimeout, realSetTimeout, removeTree, toPosix } from '../core/index.js';
+import { ensureWorkDir, isProcessAlive, realClearTimeout, realSetTimeout, removeTree, toPosix } from '../core/index.js';
 import { prependSetupFile, targetViteLogger, type VitestInlineOptions, type VitestNodeModule } from '../fault-recon/index.js';
 import type { Fingerprints } from '../fault-recon/conflicts.js';
 import type { RuntimeConfig, RuntimeEvent, RuntimeMode } from '../fault-recon/protocol.js';
@@ -75,19 +75,10 @@ function outputSink(onOutput: ((text: string) => void) | undefined): Writable {
   });
 }
 
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
 function removeAbandonedRunDirs(workDir: string): void {
   for (const entry of fs.readdirSync(workDir)) {
     const pid = Number(entry.startsWith(RUN_DIR_PREFIX) ? entry.split('-')[1] : NaN);
-    if (Number.isInteger(pid) && !isAlive(pid)) removeTree(path.join(workDir, entry));
+    if (Number.isInteger(pid) && !isProcessAlive(pid)) removeTree(path.join(workDir, entry));
   }
 }
 

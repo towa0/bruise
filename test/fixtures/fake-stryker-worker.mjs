@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 
 const mutant = (id, status) => ({
   id,
@@ -17,6 +18,10 @@ const mutant = (id, status) => ({
 
 process.once('message', (start) => {
   if (process.env.BRUISE_FAKE_OPTIONS) fs.appendFileSync(process.env.BRUISE_FAKE_OPTIONS, `${JSON.stringify(start.options)}\n`);
+  // Stryker puts its sandbox in a folder of the target named by tempDirName.
+  const sandbox = path.join(process.cwd(), start.options.tempDirName, 'sandbox-fake');
+  fs.mkdirSync(sandbox, { recursive: true });
+  fs.writeFileSync(path.join(sandbox, 'copy.ts'), 'export {};\n');
   process.stdout.write('FAKE-WORKER-STDOUT\n');
   process.stderr.write('FAKE-WORKER-STDERR\n');
   const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });

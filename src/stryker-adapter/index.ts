@@ -3,12 +3,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  claimSandboxRoot,
+  clearSandboxes,
   ensureWorkDir,
   realClock,
   excludedMutators,
   PRESETS,
   rangeForLine,
-  removeTree,
+  type SandboxRoot,
+  SANDBOX_ROOT_NAME,
   startBudget,
   toPosix,
   type Clock,
@@ -22,7 +25,7 @@ import type { ProgressListener } from '../progress/events.js';
 import type { MutationTimings } from '../timings/index.js';
 import { planBatches, type Batch } from './batches.js';
 import { decideChecker, strykerVersion, type CheckerDecision } from './checker.js';
-import { buildStrykerOptions, STRYKER_TEMP_DIR } from './options.js';
+import { buildStrykerOptions } from './options.js';
 import { runWorker, workerPath } from './process.js';
 import type { WireMutant, WireTest, WorkerMessage } from './worker.js';
 
@@ -120,6 +123,7 @@ const TYPE_CHECK_FAILURE = 'Typescript error(s) found in dry run compilation';
 /** What Stryker throws when the initial test run, with no mutant active, has failing tests or errors. */
 const DRY_RUN_FAILURES = ['There were failed tests in the initial test run', 'Something went wrong in the initial test run'];
 const EMPTY_CONFIG_FILE = 'stryker.config.json';
+const SANDBOX_PATH = new RegExp(`^${SANDBOX_ROOT_NAME.replace('.', '\\.')}/[^/]+/(.*)$`);
 
 /** The names Stryker searches for in the working directory, in its order. */
 export const TARGET_CONFIG_NAMES: readonly string[] = ['', '.'].flatMap((prefix) =>
@@ -140,7 +144,7 @@ function testFileOf(targetRoot: string, test: WireTest): string {
   if (test.fileName !== null) {
     const relative = relativeFile(targetRoot, test.fileName);
     // Tests run inside Stryker's sandbox copy; their path there mirrors the project layout.
-    const sandbox = /^\.bruise\/stryker-tmp\/[^/]+\/(.*)$/.exec(relative);
+    const sandbox = SANDBOX_PATH.exec(relative);
     return sandbox?.[1] ?? relative;
   }
   return test.id.split('#')[0] ?? test.id;
@@ -251,6 +255,7 @@ interface BatchContext {
   readonly checkerEnabled: boolean;
   readonly shareMs: number;
   readonly remainingMs: number;
+  readonly sandboxRoot: SandboxRoot;
 }
 
 async function runBatch(batch: Batch, context: BatchContext): Promise<BatchRun> {
@@ -306,7 +311,7 @@ async function runBatch(batch: Batch, context: BatchContext): Promise<BatchRun> 
 
   const endedAt = clock.now();
   // A killed run never reaches Stryker's own cleanup of its sandbox.
-  removeTree(path.join(request.targetRoot, STRYKER_TEMP_DIR));
+  clearSandboxes(context.sandboxRoot);
 
   const dryRunFailed = run.outcome === 'failed' && DRY_RUN_FAILURES.some((text) => (run.error ?? '').includes(text));
   const outcome: BatchOutcome =
@@ -356,6 +361,15 @@ function failedTypeCheck(run: BatchRun): boolean {
 }
 
 export async function runMutation(request: MutationRequest): Promise<MutationResult> {
+  const sandboxRoot = claimSandboxRoot(request.targetRoot);
+  try {
+    return await runBatches(request, sandboxRoot);
+  } finally {
+    sandboxRoot.release();
+  }
+}
+
+async function runBatches(request: MutationRequest, sandboxRoot: SandboxRoot): Promise<MutationResult> {
   const preset = PRESETS[request.intensity];
   const batches = planBatches(request.ranges, preset.maxBatches, request.seed);
   const clock = request.clock ?? realClock;
@@ -439,6 +453,7 @@ export async function runMutation(request: MutationRequest): Promise<MutationRes
         checkerEnabled: checker.enabled,
         shareMs: remainingMs / remainingBatches,
         remainingMs,
+        sandboxRoot,
       });
     };
     const first = await attempt();

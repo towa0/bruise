@@ -37,4 +37,13 @@ export { MAX_PRIOR, priorOf, SENSITIVE_PRIOR, STORAGE_PRIOR, tokenize } from '..
 export { countLines, mergeRangesByFile, rangeForLine } from './scope.js';
 export { isValidSeed, MAX_SEED, seedError, seededOrder } from './seeded.js';
 export type { LineInterval } from './scope.js';
-export { ensureWorkDir, removeTree, WORK_DIR_NAME } from './workdir.js';
+export {
+  claimSandboxRoot,
+  clearSandboxes,
+  ensureWorkDir,
+  isProcessAlive,
+  removeTree,
+  SANDBOX_ROOT_NAME,
+  WORK_DIR_NAME,
+} from './workdir.js';
+export type { SandboxRoot } from './workdir.js';

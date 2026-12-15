@@ -1,8 +1,8 @@
-import { excludedMutators, WORK_DIR_NAME, type Preset } from '../core/index.js';
+import { excludedMutators, SANDBOX_ROOT_NAME, WORK_DIR_NAME, type Preset } from '../core/index.js';
 import { mutatePatterns, type Batch } from './batches.js';
 import { STREAM_REPORTER, type StrykerOptions } from './worker.js';
 
-export const STRYKER_TEMP_DIR = `${WORK_DIR_NAME}/stryker-tmp`;
+export const STRYKER_TEMP_DIR = SANDBOX_ROOT_NAME;
 
 export interface OptionsInput {
   readonly batch: Batch;
@@ -37,7 +37,7 @@ export function buildStrykerOptions(input: OptionsInput): StrykerOptions {
     appendPlugins: [input.pluginPath],
     tempDirName: STRYKER_TEMP_DIR,
     cleanTempDir: 'always',
-    ignorePatterns: [WORK_DIR_NAME],
+    ignorePatterns: [WORK_DIR_NAME, SANDBOX_ROOT_NAME],
     incremental: false,
     logLevel: LOG_OFF,
     fileLogLevel: LOG_OFF,

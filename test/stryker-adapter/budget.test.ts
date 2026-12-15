@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Clock, ScopeRange } from '../../src/core/index.js';
+import { scopeDiff } from '../../src/diff-scoper/index.js';
 import { planBatches, runMutation, type WorkerMessage } from '../../src/stryker-adapter/index.js';
 import type { ProgressEvent } from '../../src/progress/events.js';
 import { createTempRepo, type TempRepo } from '../helpers/temp-repo.js';
@@ -250,6 +251,76 @@ describe('budget enforcement', () => {
     expect(written).not.toContain('FAKE-WORKER');
     vi.restoreAllMocks();
     expect(await waitUntilDead(grandchildren())).toBe(true);
+  });
+
+  describe('the sandbox folder', () => {
+    const sandboxRoot = (): string => path.join(repo.dir, '.bruise-stryker');
+    const request = (): Parameters<typeof runMutation>[0] => ({
+      targetRoot: repo.dir,
+      ranges: [range('src/a.ts')],
+      intensity: 1,
+      ignoreStatic: true,
+      budgetMs: 800,
+      workerEntry: fakeWorker,
+    });
+
+    beforeEach(() => {
+      const base = repo.commit('Add the sources');
+      repo.branch('origin/main', base);
+      repo.edit('src/a.ts', 'A = 1', 'A = 3');
+      repo.commit('Change a source');
+    });
+
+    it('is git-ignored and leaves the diff scope and git status as they were while the run uses it', async () => {
+      const before = { scope: await scopeDiff({ repoRoot: repo.dir, mode: 'changed-lines' }), status: repo.git('status', '--porcelain') };
+      expect(before.status).toBe('');
+      const seen: { scope: unknown; status: string; ignoreFile: string; sandboxes: string[] }[] = [];
+      let pending: Promise<void> = Promise.resolve();
+      await runMutation({
+        ...request(),
+        onWorkerMessage: (message) => {
+          if (message.type !== 'plan') return;
+          pending = (async () => {
+            seen.push({
+              scope: await scopeDiff({ repoRoot: repo.dir, mode: 'changed-lines' }),
+              status: repo.git('status', '--porcelain'),
+              ignoreFile: fs.readFileSync(path.join(sandboxRoot(), '.gitignore'), 'utf8'),
+              sandboxes: fs.readdirSync(sandboxRoot()).filter((entry) => entry.startsWith('sandbox-')),
+            });
+          })();
+        },
+      });
+      await pending;
+      expect(seen).toEqual([{ scope: before.scope, status: '', ignoreFile: '*\n', sandboxes: ['sandbox-fake'] }]);
+    });
+
+    it('is removed when the budget kills the run, with the sandbox in it', async () => {
+      const result = await runMutation(request());
+      expect(result.batches[0]?.outcome).toBe('killed-budget');
+      expect(fs.existsSync(sandboxRoot())).toBe(false);
+    });
+
+    it('is removed when the run fails', async () => {
+      // Recording a mutant of a file that is gone makes the run throw after the batch ended.
+      process.env.BRUISE_FAKE_FILE = path.join(repo.dir, 'src/gone.ts');
+      await expect(runMutation({ ...request(), ranges: [range('src/gone.ts')] })).rejects.toThrow(/ENOENT/);
+      expect(fs.existsSync(sandboxRoot())).toBe(false);
+    });
+
+    it('is removed with its leftovers from a crashed run when the next run starts', async () => {
+      fs.mkdirSync(path.join(sandboxRoot(), 'sandbox-crashed'), { recursive: true });
+      fs.writeFileSync(path.join(sandboxRoot(), 'sandbox-crashed', 'copy.ts'), 'export {};\n');
+      fs.writeFileSync(path.join(sandboxRoot(), 'owner'), '2147483646\n');
+      let leftover = true;
+      await runMutation({
+        ...request(),
+        onWorkerMessage: () => {
+          leftover = fs.existsSync(path.join(sandboxRoot(), 'sandbox-crashed'));
+        },
+      });
+      expect(leftover).toBe(false);
+      expect(fs.existsSync(sandboxRoot())).toBe(false);
+    });
   });
 
   it('launches nothing with no budget and reports the files', async () => {
