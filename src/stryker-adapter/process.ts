@@ -37,7 +37,7 @@ function workerEnvironment(entry: string): NodeJS.ProcessEnv {
 }
 
 // Stryker runs its test runners and checkers in processes of its own, so the whole tree has to go.
-function killTree(child: ChildProcess): void {
+export function killTree(child: ChildProcess): void {
   if (child.pid === undefined) return;
   if (process.platform === 'win32') {
     spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
