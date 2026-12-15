@@ -5,6 +5,7 @@ import ts from 'typescript';
 export interface StatementInfo {
   readonly hash: string;
   readonly startLine: number;
+  readonly startColumn: number;
   readonly endLine: number;
 }
 
@@ -91,8 +92,8 @@ export class SourceStatements {
       hash = createHash('sha256').update(normalized).digest('hex').slice(0, HASH_LENGTH);
       this.#hashes.set(node, hash);
     }
-    const start = this.#file.getLineAndCharacterOfPosition(node.getStart(this.#file)).line + 1;
+    const start = this.#file.getLineAndCharacterOfPosition(node.getStart(this.#file));
     const end = this.#file.getLineAndCharacterOfPosition(node.getEnd()).line + 1;
-    return { hash, startLine: start, endLine: end };
+    return { hash, startLine: start.line + 1, startColumn: start.character + 1, endLine: end };
   }
 }

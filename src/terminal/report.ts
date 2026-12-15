@@ -1,7 +1,9 @@
 import { exitCodeOf, type ExitOptions, type Finding, type RunResult } from '../orchestrator/index.js';
 import {
-  findingDetails,
-  findingsShown,
+  entryDetails,
+  findingList,
+  GROUP_HINT,
+  groupHeadline,
   handledLines,
   hiddenFindingsLine,
   plural,
@@ -17,19 +19,22 @@ import type { Paint, Theme } from './theme.js';
 const INDENT = '  ';
 const DETAIL = '    ';
 
-function severityTag(finding: Finding, theme: Theme): string {
-  return theme.severity[finding.severity.level](`[${finding.severity.level} ${finding.severity.score}]`);
+function severityTag({ level, score }: Finding['severity'], theme: Theme): string {
+  return theme.severity[level](`[${level} ${score}]`);
 }
 
 /** One line per finding that starts with path:line:col, which many terminals make clickable, and its reason under it. */
-function findingsSection(result: RunResult, theme: Theme, shown: number): string[] {
+function findingsSection(result: RunResult, options: ReportOptions, theme: Theme): string[] {
+  const { entries, hidden } = findingList(result, options);
   const lines = [theme.title('Findings, most severe first:')];
-  for (const finding of result.findings.slice(0, shown)) {
-    const name = finding.functionName === null ? '' : ` in ${finding.functionName}`;
-    lines.push(`${theme.bold(`${finding.file}:${finding.line}:${finding.column}`)} ${severityTag(finding, theme)}${name}`);
-    lines.push(...findingDetails(finding).map((line) => theme.dim(`${DETAIL}${line}`)));
+  for (const entry of entries) {
+    const { finding, group } = entry;
+    const { severity, file, line, column } = group ?? finding;
+    const name = group !== null ? ` ${groupHeadline(group)}` : finding.functionName === null ? '' : ` in ${finding.functionName}`;
+    lines.push(`${theme.bold(`${file}:${line}:${column}`)} ${severityTag(severity, theme)}${name}`);
+    lines.push(...entryDetails(entry).map((text) => theme.dim(`${DETAIL}${text}`)));
   }
-  const hidden = result.findings.length - shown;
+  if (entries.some((entry) => entry.group !== null)) lines.push(theme.dim(`${INDENT}${GROUP_HINT}`));
   if (hidden > 0) lines.push(theme.dim(`${INDENT}${hiddenFindingsLine(hidden)}`));
   return lines;
 }
@@ -132,7 +137,7 @@ function resultLine(result: RunResult, options: ExitOptions, theme: Theme): stri
 export function renderFancyText(result: RunResult, options: ReportOptions, theme: Theme, width: number): string {
   const sections = textSections(result, options).flatMap((section): string[][] => {
     if (section.name === 'result') return [];
-    if (section.name === 'findings') return [findingsSection(result, theme, findingsShown(options))];
+    if (section.name === 'findings') return [findingsSection(result, options, theme)];
     if (section.name === 'handled') return [handledSection(result, options, theme)];
     return [styled(section, theme)];
   });

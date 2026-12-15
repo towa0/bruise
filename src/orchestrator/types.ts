@@ -2,7 +2,7 @@ import type { BaselineEntry } from '../baseline/file.js';
 import type { FaultFindingKind, FaultKind, FaultVerdictKind, Intensity, MutantStatus } from '../core/index.js';
 import type { IgnoredFile, ScopeNote } from '../diff-scoper/index.js';
 import type { FileConflict } from '../fault-run/index.js';
-import type { FindingKind, Severity } from '../severity/index.js';
+import type { FindingKind, MutationFindingKind, Severity } from '../severity/index.js';
 import type { FaultTimings, MutationTimings } from '../timings/index.js';
 
 export type Level = 'poke' | 'prod' | 'shake';
@@ -62,6 +62,34 @@ export interface Finding {
   readonly severity: Severity;
   readonly mutation: MutationDetail | null;
   readonly fault: FaultDetail | null;
+}
+
+/** One-based lines and columns; the end column is exclusive. */
+export interface LocationRange {
+  readonly startLine: number;
+  readonly startColumn: number;
+  readonly endLine: number;
+  readonly endColumn: number;
+}
+
+/** The mutation findings of one kind in one statement, which the reports list as one. */
+export interface FindingGroup {
+  /** "file:line:column:kind", from where the statement starts. */
+  readonly id: string;
+  readonly file: string;
+  /** Where the mutant the example comes from is, which in a long statement is not where the statement starts. */
+  readonly line: number;
+  readonly column: number;
+  readonly kind: MutationFindingKind;
+  /** The highest severity of its members. */
+  readonly severity: Severity;
+  readonly mutators: readonly string[];
+  /** The replacement of the mutant at line and column. */
+  readonly example: string;
+  /** The smallest span that covers every member's mutated code. */
+  readonly range: LocationRange;
+  /** The same objects as in the run's findings, by location. */
+  readonly members: readonly Finding[];
 }
 
 /**
@@ -193,6 +221,8 @@ export interface RunResult {
   readonly checked: Checked;
   /** Most severe first. */
   readonly findings: readonly Finding[];
+  /** Every mutation finding is in exactly one; a fault or invalid-ignore finding is in none. */
+  readonly findingGroups: readonly FindingGroup[];
   /** Mutants that could not run, each with whether it failed to compile or crashed, and the first error line. */
   readonly invalid: readonly Item[];
   /** True when at least one valid mutant ran, so the invalid ones are listed but are not a gap in coverage. */

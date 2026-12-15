@@ -6,6 +6,7 @@ import {
   LEVELS,
   type ExitOptions,
   type Finding,
+  type FindingGroup,
   type IgnoredFinding,
   type Item,
   type PhaseReport,
@@ -23,6 +24,8 @@ export interface JsonFinding {
   readonly column: number;
   readonly functionName: string | null;
   readonly message: string;
+  /** The id of the finding group a mutation finding is in; null for a fault, an invalid-ignore and an ignored finding. */
+  readonly groupId: string | null;
   readonly severity: { readonly score: number; readonly level: Finding['severity']['level']; readonly base: number; readonly prior: number };
   readonly mutation: {
     readonly mutatorName: string;
@@ -43,6 +46,23 @@ export interface JsonFinding {
     /** Changed functions that also reach the site, but through none of the faulted tests. */
     readonly notFaultedFrom: readonly string[];
   } | null;
+}
+
+export interface JsonFindingGroup {
+  readonly id: string;
+  readonly file: string;
+  /** Where the mutant the example comes from is. */
+  readonly line: number;
+  readonly column: number;
+  readonly kind: FindingGroup['kind'];
+  /** The highest severity of its members. */
+  readonly severity: JsonFinding['severity'];
+  /** How many findings carry this group's id. */
+  readonly count: number;
+  readonly mutators: readonly string[];
+  readonly example: string;
+  /** The span that covers every member's mutated code; the end column is exclusive. */
+  readonly range: { readonly startLine: number; readonly startColumn: number; readonly endLine: number; readonly endColumn: number };
 }
 
 export interface JsonIgnoredFinding extends JsonFinding {
@@ -179,6 +199,8 @@ export interface JsonReport {
   } | null;
   readonly phases: readonly JsonPhase[];
   readonly findings: readonly JsonFinding[];
+  /** The mutation findings grouped by statement, most severe first; a group of one included. */
+  readonly findingGroups: readonly JsonFindingGroup[];
   /** Findings the baseline or an inline comment set aside; they do not count toward the exit code. */
   readonly ignored: readonly JsonIgnoredFinding[];
   readonly baseline: JsonBaseline | null;
@@ -186,7 +208,27 @@ export interface JsonReport {
   readonly coverage: JsonCoverage;
 }
 
-function finding(entry: Finding): JsonFinding {
+function severityFields({ score, level, base, prior }: Finding['severity']): JsonFinding['severity'] {
+  return { score, level, base, prior };
+}
+
+function findingGroup(group: FindingGroup): JsonFindingGroup {
+  const { startLine, startColumn, endLine, endColumn } = group.range;
+  return {
+    id: group.id,
+    file: group.file,
+    line: group.line,
+    column: group.column,
+    kind: group.kind,
+    severity: severityFields(group.severity),
+    count: group.members.length,
+    mutators: [...group.mutators],
+    example: group.example,
+    range: { startLine, startColumn, endLine, endColumn },
+  };
+}
+
+function finding(entry: Finding, groupId: string | null): JsonFinding {
   const { severity, mutation, fault } = entry;
   return {
     source: entry.source,
@@ -196,7 +238,8 @@ function finding(entry: Finding): JsonFinding {
     column: entry.column,
     functionName: entry.functionName,
     message: entry.message,
-    severity: { score: severity.score, level: severity.level, base: severity.base, prior: severity.prior },
+    groupId,
+    severity: severityFields(severity),
     mutation:
       mutation === null
         ? null
@@ -244,6 +287,7 @@ function item(entry: Item): JsonItem {
 export function toJsonReport(result: RunResult, options: ExitOptions = {}): JsonReport {
   const preset = PRESETS[LEVELS[result.level]];
   const { git, scope, checked } = result;
+  const groupIds = new Map(result.findingGroups.flatMap((group) => group.members.map((member) => [member, group.id] as const)));
   return {
     schemaVersion: SCHEMA_VERSION,
     status: result.status,
@@ -277,8 +321,9 @@ export function toJsonReport(result: RunResult, options: ExitOptions = {}): Json
       spentMs: Math.round(spentMs),
       timings: phaseTimings(timings),
     })),
-    findings: result.findings.map(finding),
-    ignored: result.ignored.map((entry) => ({ ...finding(entry.finding), ignoredBy: entry.by, ignoreReason: entry.reason })),
+    findings: result.findings.map((entry) => finding(entry, groupIds.get(entry) ?? null)),
+    findingGroups: result.findingGroups.map(findingGroup),
+    ignored: result.ignored.map((entry) => ({ ...finding(entry.finding, null), ignoredBy: entry.by, ignoreReason: entry.reason })),
     baseline:
       result.baseline === null
         ? null

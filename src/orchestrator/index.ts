@@ -19,6 +19,7 @@ import {
   type ScopeRange,
 } from '../core/index.js';
 import { applyIgnores, BASELINE_FILE, loadBaseline, type Baseline } from '../baseline/index.js';
+import { groupFindings } from '../grouping/index.js';
 import { DEFAULT_BASE, findOutgoingCalls, scopeDiff, type DiffScope, type DiffScopeOptions } from '../diff-scoper/index.js';
 import { runFaults, type CallSiteResult, type FaultRunRequest, type FaultRunResult } from '../fault-run/index.js';
 import { runMutation, type MutationRequest, type MutationResult } from '../stryker-adapter/index.js';
@@ -282,6 +283,7 @@ export async function runBruise(options: RunOptions): Promise<RunResult> {
     phases: [],
     checked: NOTHING_CHECKED,
     findings: [],
+    findingGroups: [],
     invalid: [],
     invalidExcluded: false,
     tally: EMPTY_TALLY,
@@ -518,6 +520,7 @@ export async function runBruise(options: RunOptions): Promise<RunResult> {
     phases,
     checked,
     findings,
+    findingGroups: groupFindings(targetRoot, findings),
     invalid,
     invalidExcluded,
     tally: tallyOf(considered, faulted),

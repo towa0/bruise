@@ -13,10 +13,12 @@ export type {
   ExitOptions,
   FaultDetail,
   Finding,
+  FindingGroup,
   FindingSource,
   GitInfo,
   Item,
   Level,
+  LocationRange,
   MutationDetail,
   PhaseName,
   PhaseReport,
@@ -38,5 +40,5 @@ export {
   toJsonPlan,
   toJsonReport,
 } from './reporter/index.js';
-export type { JsonCoverage, JsonFinding, JsonItem, JsonPhase, JsonPlan, JsonReport } from './reporter/index.js';
+export type { JsonCoverage, JsonFinding, JsonFindingGroup, JsonItem, JsonPhase, JsonPlan, JsonReport } from './reporter/index.js';
 export type { FindingKind, Severity, SeverityLevel } from './severity/index.js';

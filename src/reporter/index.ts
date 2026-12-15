@@ -4,6 +4,7 @@ export type {
   JsonBaselineEntry,
   JsonCoverage,
   JsonFinding,
+  JsonFindingGroup,
   JsonIgnoredFinding,
   JsonItem,
   JsonPhase,

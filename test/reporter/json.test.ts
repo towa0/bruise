@@ -47,6 +47,7 @@ const FINDING_FIELDS: Readonly<Record<string, Shape>> = {
   column: 'number',
   functionName: nullable('string'),
   message: 'string',
+  groupId: nullable('string'),
   severity: fields({ score: 'number', level: oneOf('high', 'medium', 'low'), base: 'number', prior: 'number' }),
   mutation: nullable(
     fields({
@@ -117,6 +118,20 @@ const SCHEMA_V1: Shape = fields({
     }),
   ),
   findings: list(fields(FINDING_FIELDS)),
+  findingGroups: list(
+    fields({
+      id: 'string',
+      file: 'string',
+      line: 'number',
+      column: 'number',
+      kind: oneOf('survived', 'no-coverage'),
+      severity: fields({ score: 'number', level: oneOf('high', 'medium', 'low'), base: 'number', prior: 'number' }),
+      count: 'number',
+      mutators: list('string'),
+      example: 'string',
+      range: fields({ startLine: 'number', startColumn: 'number', endLine: 'number', endColumn: 'number' }),
+    }),
+  ),
   ignored: list(fields({ ...FINDING_FIELDS, ignoredBy: oneOf('baseline', 'inline'), ignoreReason: nullable('string') })),
   baseline: nullable(fields({ file: 'string', present: 'boolean', entries: 'number', stale: list(BASELINE_ENTRY), notEvaluated: list(BASELINE_ENTRY) })),
   coverage: fields({

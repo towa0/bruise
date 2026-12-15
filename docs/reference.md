@@ -35,7 +35,7 @@ npx bruise baseline --level prod --prune
 | `--base <ref>` | The ref the branch is compared against, through its merge base with `HEAD`. Default `origin/main`. |
 | `--json` | `run` only. Print the JSON report instead of text. |
 | `--strict` | `run` only. Exit 2 whenever anything in scope was not checked. |
-| `--all-findings` | `run` only. List every finding and every handled fault site in the text report; without it, the first 20 findings and the first 10 handled sites are listed and the rest counted. `--json` always lists them all. |
+| `--all-findings` | `run` only. List every finding, each mutant of a group on its own, and every handled fault site in the text report; without it, the first 20 entries of findings and the first 10 handled sites are listed and the rest counted. `--json` always lists them all. |
 | `--verbose` | Pass on what the project's own tests print. It goes to stderr, so `--json` output stays clean. Without it, that output is discarded. |
 | `--seed <n>` | An integer from 0 to 2147483647 that decides ties when a cap or the budget forces a choice; see [Seed](#seed). Without it, bruise picks one and prints it in the report. |
 | `--cwd <dir>` | The project to check. Default the current directory. |
@@ -226,6 +226,8 @@ Call sites are found by running the tests, so a call no test makes would leave n
 
 The text report shows, in this order, the diff scope, a coverage summary, the findings most severe first, how many findings were ignored and by what, stale and not-evaluated baseline entries, everything that was skipped, every fault site that handled its fault, every invalid mutant grouped by its reason, everything inconclusive with its reason, test files that replace HTTP entry points, the phase outcomes, and a result line. It lists the first 20 findings and counts the rest, as in "68 more findings not shown; --all-findings or --json lists every finding"; `--all-findings` lists them all.
 
+Mutation findings of one kind in one statement are listed as one entry, as in `src/pricing.ts:39:5 7 mutants survived here`, with the mutators and one example replacement. Survived and uncovered mutants are never put together. The entry takes the highest severity of its mutants, and its location is that of the example, which in a statement over several lines is a mutated place and not the start of the statement. The first 20 limit counts entries; the Coverage section, the summary and the result line still count mutants. `--all-findings` lists each mutant on its own. Grouping changes only how findings are shown: baseline entries, inline ignores and exit codes work per mutant.
+
 The Handled section lists each call site and fault kind whose verdict was handled, one per line: location and function, fault kind, verdict and the evidence in a few words, as in `src/clients/profile.ts:7:26 in fetchProfile, http-500: status-checked, threw at src/clients/profile.ts:9`. The evidence is one of "test passed", "test failed its own check" or "threw at file:line" (project code raised its own error), for the black hole as for the other kinds. It lists the first 10 and counts the rest; `--all-findings` lists them all. On a terminal the lines are dim, with the verdict in green. Piped or redirected, it is plain text without colour; on a terminal it gets the layout described under [Terminal output](#terminal-output). Errors are shown by their first line only; the JSON report keeps the full error.
 
 `--json` prints a report with `"schemaVersion": 1`. The version is raised on any change that removes, renames or retypes a field; new fields may appear without a version change, and so may new values of an enumerated field, such as the `invalid-ignore` finding kind. Top-level fields:
@@ -237,6 +239,7 @@ The Handled section lists each call site and fault kind whose verdict was handle
 - `scope`: changed source and test files, ignored files with their reason, notes
 - `phases`: one entry per phase, with its status, reason, the full error as `detail` when it failed, budget and time spent, and `timings`, where that time went: for mutation, Stryker's start and dry run (`strykerStartMs`, with the dry run's own test time as `dryRunNetMs`), and the time after it over the mutants run (`mutantsMs`, `mutantsRun`, `msPerMutant`); for faults, the discovery run (`discoveryMs`) and the faulted runs that finished (`faultRuns`, `faultRunsMs`, `msPerFaultRun`). The text report shows the same breakdown under Phases.
 - `findings`: every finding that counts, with its severity and its mutation or fault detail; a mutation finding carries the `statement` hash a baseline entry would use. A fault finding's `fault` carries `kind`, `verdict`, `path`, the faulted `tests`, `reachedFrom`, the changed functions that put the faulted calls in scope as `"file function"` (the site's own function when the call itself changed, the changed callers when the site is an unchanged wrapper), and `notFaultedFrom`, changed callers that reach the site through none of the faulted tests
+- `findingGroups`: the mutation findings grouped by statement and kind, most severe first, a group of one included: `id`, `file`, `line` and `column` of the example mutant, `kind`, `severity`, `count`, `mutators`, `example`, and `range`, the span that covers every mutated place in the group. Each finding in `findings` names its group in `groupId`, which is `null` for a fault finding, an `invalid-ignore` finding and every ignored one
 - `ignored`: every finding the baseline or an inline comment set aside, with `ignoredBy` (`baseline` or `inline`) and `ignoreReason`
 - `baseline`: whether `bruise-baseline.json` exists, its number of entries, and its `stale` and `notEvaluated` entries; `null` when the run stopped before reading it
 - `coverage`: `checked` counts, plus `invalid`, `invalidExcluded` (`true` when at least one valid mutant ran, so the invalid mutants are listed but do not make the run `partial`), `skipped`, `inconclusive` and `conflicts`, each item with its reason; `faultSites`: every faulted call site and fault kind that got a verdict, by location, with `file`, `line`, `column`, `functionName`, `faultKind`, `verdict`, `outcome` (`handled`, which means the fault did not escape and does not judge the fallback, or `finding`, ignored findings included), `findingKind` (`null` when handled), the full `reason`, `summary` (the evidence in a few words, as in the text report), `path`, the faulted `tests` and `reachedFrom`, the changed functions that put the site in scope as `"file function"`, as for a finding; inconclusive sites are under `inconclusive` instead; and `notTested`: per file, the mutants that were generated but not tested before the budget ran out (`mutants` is `null` for a file whose mutants were never planned); each of those mutants is also in `skipped`
@@ -276,6 +279,12 @@ phases: {
          | null
 }[]
 findings: Finding[]
+findingGroups: {
+  id, file, line, column, kind: "survived" | "no-coverage"
+  severity: { score, level, base, prior }
+  count, mutators: string[], example
+  range: { startLine, startColumn, endLine, endColumn }
+}[]
 ignored: (Finding & { ignoredBy: "baseline" | "inline", ignoreReason: string | null })[]
 baseline: {
   file, present, entries
@@ -299,7 +308,7 @@ coverage: {
 
 Finding: {
   source: "mutation" | "fault"
-  kind, file, line, column, functionName: string | null, message
+  kind, file, line, column, functionName: string | null, message, groupId: string | null
   severity: { score, level: "high" | "medium" | "low", base, prior }
   mutation: { mutatorName, replacement, status, endLine, endColumn, coveredBy: string[], statement: string | null } | null
   fault: { kind, verdict, path: "fetch" | "http", tests: string[], reachedFrom: string[], notFaultedFrom: string[] } | null

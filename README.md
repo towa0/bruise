@@ -35,6 +35,8 @@ It runs within a fixed time budget and reports only what the diff touched. The d
 | Budget | 2 min | 5 min | 10 min |
 | Fault kinds, in run order | black hole | black hole, http-500 | black hole, http-500, malformed-json, connection refused |
 
+Mutants that survived in one statement are listed as one finding, with the mutators and an example; `--all-findings` lists each, and `--json` always does.
+
 Caps, mutators and how the budget is split are in [Presets](https://github.com/towa0/bruise/blob/main/docs/reference.md#presets). To see what a run would do before running it:
 
 ```sh

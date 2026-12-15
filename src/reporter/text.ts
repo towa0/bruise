@@ -1,6 +1,6 @@
 import { firstErrorLine, otherCallers, PRESETS } from '../core/index.js';
 import type { BaselineEntry } from '../baseline/index.js';
-import { exitCodeOf, LEVELS, type ExitOptions, type Finding, type Item, type PhaseReport, type RunResult } from '../orchestrator/index.js';
+import { exitCodeOf, LEVELS, type ExitOptions, type Finding, type FindingGroup, type Item, type PhaseReport, type RunResult } from '../orchestrator/index.js';
 import { perFaultRunMs, perMutantMs } from '../timings/index.js';
 
 const INDENT = '  ';
@@ -186,21 +186,67 @@ export function findingDetails(finding: Finding): string[] {
   return lines;
 }
 
-function findingLines(finding: Finding, rank: number): string[] {
-  const { severity } = finding;
-  const where = location(finding.file, finding.line, finding.column);
-  const name = finding.functionName === null ? '' : ` in ${finding.functionName}`;
+/** One entry of the findings list: a finding, or a group of more than one listed as one. */
+export interface FindingEntry {
+  readonly finding: Finding;
+  readonly group: FindingGroup | null;
+}
+
+export interface FindingList {
+  readonly entries: readonly FindingEntry[];
+  /** Findings in the entries past the cap. */
+  readonly hidden: number;
+}
+
+export const GROUP_HINT = '--all-findings shows each mutant of a group';
+
+export function findingList(result: RunResult, options: ReportOptions): FindingList {
+  const groups = new Map<Finding, FindingGroup>();
+  if (options.allFindings !== true) {
+    for (const group of result.findingGroups) {
+      if (group.members.length > 1) for (const member of group.members) groups.set(member, group);
+    }
+  }
+  const entries: FindingEntry[] = [];
+  const listed = new Set<FindingGroup>();
+  for (const finding of result.findings) {
+    const group = groups.get(finding) ?? null;
+    if (group !== null && listed.has(group)) continue;
+    if (group !== null) listed.add(group);
+    entries.push({ finding, group });
+  }
+  const shown = entries.slice(0, findingsShown(options));
+  const covered = shown.reduce((total, entry) => total + (entry.group?.members.length ?? 1), 0);
+  return { entries: shown, hidden: result.findings.length - covered };
+}
+
+export function groupHeadline(group: FindingGroup): string {
+  const what = group.kind === 'survived' ? 'survived here' : 'here are not covered by any test';
+  return `${plural(group.members.length, 'mutant')} ${what}`;
+}
+
+export function entryDetails({ finding, group }: FindingEntry): string[] {
+  if (group === null) return findingDetails(finding);
+  return [`mutators: ${group.mutators.join(', ')}`, `for example: ${group.example.replace(/\s+/g, ' ')}`];
+}
+
+function findingLines(entry: FindingEntry, rank: number): string[] {
+  const { finding, group } = entry;
+  const { severity, file, line, column } = group ?? finding;
+  const where = location(file, line, column);
+  const name = group !== null ? ` ${groupHeadline(group)}` : finding.functionName === null ? '' : ` in ${finding.functionName}`;
   return [
     `${INDENT}${rank}. [${severity.level} ${severity.score}] ${where}${name}`,
-    ...findingDetails(finding).map((line) => `${INDENT}${INDENT}${line}`),
+    ...entryDetails(entry).map((text) => `${INDENT}${INDENT}${text}`),
   ];
 }
 
-function findingsSection(result: RunResult, shown: number): string[] {
+function findingsSection(result: RunResult, options: ReportOptions): string[] {
   if (result.findings.length === 0) return [];
+  const { entries, hidden } = findingList(result, options);
   const lines = ['Findings, most severe first:'];
-  result.findings.slice(0, shown).forEach((finding, index) => lines.push(...findingLines(finding, index + 1)));
-  const hidden = result.findings.length - shown;
+  entries.forEach((entry, index) => lines.push(...findingLines(entry, index + 1)));
+  if (entries.some((entry) => entry.group !== null)) lines.push(`${INDENT}${GROUP_HINT}`);
   if (hidden > 0) lines.push(`${INDENT}${hiddenFindingsLine(hidden)}`);
   return lines;
 }
@@ -362,7 +408,7 @@ export function textSections(result: RunResult, options: ReportOptions = {}): Te
     { name: 'error', lines: result.status === 'error' ? [`Error: ${firstErrorLine(result.error) ?? 'unknown error'}`] : [] },
     { name: 'scope', lines: scopeSection(result) },
     { name: 'coverage', lines: coverageSection(result) },
-    { name: 'findings', lines: findingsSection(result, findingsShown(options)) },
+    { name: 'findings', lines: findingsSection(result, options) },
     { name: 'ignored', lines: ignoredSection(result) },
     { name: 'baseline', lines: baselineSection(result) },
     { name: 'skipped', lines: groupedSection('Skipped', result.skipped, (entry) => `${sourceOf(entry)}: ${entry.reason}`) },
