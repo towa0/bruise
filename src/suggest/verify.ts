@@ -45,7 +45,8 @@ export interface VerifyRequest {
   /** Repo-relative path, from the target root, the suggestion is meant to be copied to. */
   readonly applyTo: string;
   readonly sourceFile: string;
-  readonly functions: readonly VerifyFunction[];
+  /** Pulled one at a time, each after the one before it is proven, so that probing can happen just in time. */
+  readonly functions: Iterable<VerifyFunction> | AsyncIterable<VerifyFunction>;
   readonly budget: Budget;
   readonly vitestConfigFile?: string;
   /** Replaces the processes verification starts. */
@@ -114,7 +115,7 @@ function mutantKey(site: MutationSite | SpanMutant): string {
 function renderRequests(request: VerifyRequest, cases: readonly Case[], named: (entry: Case) => RenderedCase): { requests: RenderRequest[]; order: Case[] } {
   const requests: RenderRequest[] = [];
   const order: Case[] = [];
-  for (const { fn } of request.functions) {
+  for (const fn of new Set(cases.map((entry) => entry.fn))) {
     const own = cases.filter((entry) => entry.fn === fn);
     if (own.length === 0) continue;
     order.push(...own);
@@ -227,37 +228,48 @@ function uniqueName(name: string, taken: Set<string>): string {
   return result;
 }
 
-function casesOf(request: VerifyRequest): Case[] {
-  const cases: Case[] = [];
-  const names = new Set<string>();
-  for (const { fn, cases: probed } of request.functions) {
-    for (const { candidate, outcome } of probed) {
-      const rendered: RenderedCase = { args: candidate.args, outcome, kills: [] };
-      const name = uniqueName(testName({ exportName: fn.name, params: fn.params }, rendered, request.style), names);
-      cases.push({ id: cases.length, fn, candidate, outcome, testName: name });
-    }
-  }
-  return cases;
+/** The cases of one function, numbered from firstId, with names no other case of the file has. */
+function casesOf({ fn, cases }: VerifyFunction, style: TestStyle, firstId: number, names: Set<string>): Case[] {
+  return cases.map(({ candidate, outcome }, index) => {
+    const rendered: RenderedCase = { args: candidate.args, outcome, kills: [] };
+    const name = uniqueName(testName({ exportName: fn.name, params: fn.params }, rendered, style), names);
+    return { id: firstId + index, fn, candidate, outcome, testName: name };
+  });
 }
+
+type Member = VerifyMutant & { readonly fn: TargetFunction };
 
 interface Selection {
   readonly groups: readonly { readonly groupId: string; readonly entry: Case; readonly mutants: readonly VerifyMutant[] }[];
   readonly cases: readonly Case[];
 }
 
+const NOTHING: Selection = { groups: [], cases: [] };
+
+function sameSelection(a: Selection, b: Selection): boolean {
+  const key = (selection: Selection): string => JSON.stringify(selection.groups.map((group) => [group.entry.id, group.mutants.map((member) => member.mutant.id)]));
+  return key(a) === key(b);
+}
+
 /**
  * Proves tests for the survivors of one source file. A test is verified only when the final bytes of the file pass
- * twice on the original code, type-check, and fail on every mutant the test claims to kill.
+ * twice on the original code, type-check, and fail on every mutant the test claims to kill. Functions are proven one
+ * after another, each added to the bytes already proven, so that running out of budget loses only unfinished ones.
  */
 export async function verifyFile(request: VerifyRequest): Promise<VerifyResult> {
   const { budget, workspace } = request;
   const tools: VerifyTools = { ...defaultTools(request), ...request.tools };
   const testFile = path.join(workspace.targetRoot, request.applyTo);
-  const all = request.functions.flatMap((entry) => entry.mutants.map((mutant) => ({ ...mutant, fn: entry.fn })));
+  const all: Member[] = [];
+  const cases: Case[] = [];
+  const names = new Set<string>();
   const banned = new Map<number, Failure>();
   const matrix = new Map<number, Set<string>>();
-  let results: ReadonlyMap<string, SpanMutant> = new Map();
-  const cases = casesOf(request);
+  const results = new Map<string, SpanMutant>();
+  /** Functions whose verification ran to its end; what they left unproven is rejected, not unfinished. */
+  const finished = new Set<TargetFunction>();
+  const broken = new Map<TargetFunction, Failure>();
+  let proven: { selection: Selection; text: string | null } = { selection: NOTHING, text: null };
   const kills = (entry: Case, key: string): boolean => matrix.get(entry.id)?.has(key) ?? false;
 
   const write = (text: string): void => {
@@ -273,12 +285,11 @@ export async function verifyFile(request: VerifyRequest): Promise<VerifyResult> 
     }));
     return renderFile(requests).text;
   };
-  const groupIds = [...new Set(all.map((entry) => entry.groupId))];
 
   const select = (): Selection => {
     const taken = new Set<number>();
     const groups: Selection['groups'][number][] = [];
-    for (const groupId of groupIds) {
+    for (const groupId of new Set(all.map((entry) => entry.groupId))) {
       const members = all.filter((entry) => entry.groupId === groupId);
       for (const fn of new Set(members.map((member) => member.fn))) {
         const own = members.filter((member) => member.fn === fn);
@@ -332,7 +343,8 @@ export async function verifyFile(request: VerifyRequest): Promise<VerifyResult> 
     return { failures, text: file.text };
   };
 
-  const finish = (selection: Selection, text: string | null, stopped: Failure | 'budget' | null): VerifyResult => {
+  const finish = (): VerifyResult => {
+    const { selection, text } = proven;
     const verified: VerifiedTest[] = selection.groups.map((group) => ({
       groupId: group.groupId,
       testName: group.entry.testName,
@@ -342,7 +354,7 @@ export async function verifyFile(request: VerifyRequest): Promise<VerifyResult> 
     const unproven = new Map<string, { groupId: string; mutantIds: string[]; status: Unproven['status']; reason: Unproven['reason']; detail: string | null }>();
     for (const member of all) {
       if (covered.has(member.mutant.id)) continue;
-      const why = stopped ?? failureOf(member.mutant, member.fn);
+      const why = finished.has(member.fn) ? (broken.get(member.fn) ?? failureOf(member.mutant, member.fn)) : 'budget';
       const status = why === 'budget' ? 'not-attempted' : 'rejected';
       const reason = why === 'budget' ? 'budget' : why.reason;
       const key = JSON.stringify([member.groupId, reason]);
@@ -370,38 +382,61 @@ export async function verifyFile(request: VerifyRequest): Promise<VerifyResult> 
     return statusFailure(result);
   }
 
-  const nothing: Selection = { groups: [], cases: [] };
-  try {
-    if (cases.length === 0) return finish(nothing, null, { reason: 'passes-on-mutant', detail: 'no candidate could be tried' });
-    write(candidateFile(cases));
+  /** Tries the cases of one function and adds what it can to the proven file. */
+  const prove = async (members: readonly Member[], own: readonly Case[]): Promise<void> => {
+    if (own.length === 0) return;
+    write(candidateFile(own));
     const failed = await failing(tools, budget, testFile);
-    for (const entry of cases) {
+    for (const entry of own) {
       const message = failed.get(`${CANDIDATE_NAME}${String(entry.id)}`);
       if (message !== undefined) banned.set(entry.id, { reason: 'fails-on-original', detail: message });
     }
-    const usable = cases.filter((entry) => !banned.has(entry.id));
-    if (usable.length === 0) return finish(nothing, null, null);
+    const usable = own.filter((entry) => !banned.has(entry.id));
+    if (usable.length === 0) return;
     write(candidateFile(usable));
-    results = await mutate(tools, budget, all.map((entry) => entry.mutant), testFile);
+    const mutated = await mutate(tools, budget, members.map((entry) => entry.mutant), testFile);
+    for (const [key, result] of mutated) results.set(key, result);
     for (const entry of usable) {
       const name = `${CANDIDATE_NAME}${String(entry.id)}`;
-      matrix.set(entry.id, new Set([...results].filter(([, mutant]) => mutant.killedBy.includes(name)).map(([key]) => key)));
+      matrix.set(entry.id, new Set([...mutated].filter(([, mutant]) => mutant.killedBy.includes(name)).map(([key]) => key)));
     }
 
     // Confirm the chosen bytes; drop what fails, render again and confirm once more.
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const selection = select();
-      if (selection.groups.length === 0) break;
+      if (sameSelection(selection, proven.selection)) return;
       const { failures, text } = await confirm(selection);
-      if (failures.size === 0) return finish(selection, text, null);
+      if (failures.size === 0) {
+        proven = { selection, text };
+        return;
+      }
       for (const [id, failure] of failures) banned.set(id, failure);
+      // A test that was proven and now fails was not proven after all, and neither is the file that holds it.
+      if (proven.selection.cases.some((entry) => failures.has(entry.id))) proven = { selection: NOTHING, text: null };
     }
-    return finish(nothing, null, null);
-  } catch (error) {
-    if (error instanceof OutOfBudget) return finish(nothing, null, 'budget');
-    if (error instanceof Broken) return finish(nothing, null, error.failure);
-    throw error;
+  };
+
+  let outOfBudget = false;
+  try {
+    for await (const batch of request.functions) {
+      const members = batch.mutants.map((mutant) => ({ ...mutant, fn: batch.fn }));
+      const own = casesOf(batch, request.style, cases.length, names);
+      all.push(...members);
+      cases.push(...own);
+      if (outOfBudget) continue;
+      try {
+        await prove(members, own);
+      } catch (error) {
+        if (error instanceof OutOfBudget) {
+          outOfBudget = true;
+          continue;
+        }
+        broken.set(batch.fn, error instanceof Broken ? error.failure : { reason: 'runtime-error', detail: error instanceof Error ? error.message : String(error) });
+      }
+      finished.add(batch.fn);
+    }
   } finally {
     fs.rmSync(testFile, { force: true });
   }
+  return finish();
 }

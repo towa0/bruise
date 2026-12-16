@@ -36,6 +36,8 @@ npx bruise baseline --level prod --prune
 | `--json` | `run` only. Print the JSON report instead of text. |
 | `--strict` | `run` only. Exit 2 whenever anything in scope was not checked. |
 | `--all-findings` | `run` only. List every finding, each mutant of a group on its own, and every handled fault site in the text report; without it, the first 20 entries of findings and the first 10 handled sites are listed and the rest counted. `--json` always lists them all. |
+| `--suggest` | `run` only. Propose tests for surviving mutants, each proven on your code and on the mutant; see [Suggested tests](#suggested-tests). |
+| `--show-suggestions` | With `--suggest`. Print the code of the suggested tests in the text report. |
 | `--verbose` | Pass on what the project's own tests print. It goes to stderr, so `--json` output stays clean. Without it, that output is discarded. |
 | `--seed <n>` | An integer from 0 to 2147483647 that decides ties when a cap or the budget forces a choice; see [Seed](#seed). Without it, bruise picks one and prints it in the report. |
 | `--cwd <dir>` | The project to check. Default the current directory. |
@@ -222,6 +224,41 @@ When the changed code reaches no outgoing call at all in the tests related to it
 
 Call sites are found by running the tests, so a call no test makes would leave no trace. To close that gap, bruise also reads the changed code for direct calls to `fetch` (also as `globalThis.fetch`), `http.request`, `http.get`, `https.request` and `https.get`, under any import style. Each one the tests never reached is listed as not checked: "changed call to fetch at src/a.ts:12 is not reached by any test". Calls through a wrapper or a client library such as axios are not read from the source, whether the wrapper is in the changed file or another; they are found only at run time, and faulted when a test makes them through changed code.
 
+## Suggested tests
+
+```sh
+npx bruise run --level prod --suggest
+npx bruise run --level prod --suggest --show-suggestions
+```
+
+With `--suggest`, bruise proposes a Vitest test for surviving mutants and runs it before showing it. A test is shown as verified only when the exact bytes of the suggestion file pass twice on your code, type-check under your `tsconfig.json`, and fail on every mutant the test says it kills.
+
+**A suggestion pins what the code does now.** The expected value comes from running your code, so if the code has a bug, the test asserts the bug. Check that each expected value is what you want.
+
+**bruise runs your exported functions with inputs it generates.** It does so in a copy of the repository in the OS temp directory, with `fetch` and sockets blocked while it looks for inputs. The block and the refusals below are not a sandbox: do not use `--suggest` on code you would not run.
+
+Each level adds a slice of time on top of its budget, and tries at most so many groups of survivors, most severe first:
+
+| Level | Groups | Extra time |
+| --- | --- | --- |
+| poke | 1 | 1 min |
+| prod | 3 | 2 min |
+| shake | 10 | 4 min |
+
+Suggestions are not a phase: they never change the status or the exit code. What the slice does not reach is reported as `not-attempted`; a test whose proof had finished stays verified.
+
+Verified tests are written to `.bruise/suggestions/<source path>.bruise.suggestion.ts`, one file per source file, replaced on every run with `--suggest`. They are not named `.test.ts`, so your test run does not pick them up where they are. To apply one, copy it to the path the report gives after "copy to", which is next to your existing tests and ends in `.bruise.test.ts`; the imports are written for that path.
+
+A survivor gets a suggestion only when it is in an exported function whose parameters bruise can build: numbers, strings, booleans, `null` and `undefined`, unions of literals, enums, and arrays and plain objects of those, sync or async. Everything else is listed under "Not suggested" with its reason:
+
+- where the mutant is: a function that is not exported (a function exported only through an index file counts as not exported), a method of a class or object, a function that needs `this`, module-level code, a generator, an overloaded function;
+- a parameter: a function or callback, an unresolved generic, `any` or `unknown`, a rest parameter, a class instance, `Map` or `Set`, a recursive type, an enum the module does not export;
+- what the code does, in the function or in project code it calls: `fetch` or `http`, the file system or a child process, reading `process.env`, writing module state, timers or the clock, randomness, the time zone or locale;
+- what it returns: nothing, `NaN`, `Infinity`, `-0`, a bigint, a `Date`, a class instance, a function, a value that differs between two runs, or a throw for every input;
+- the project: no `tsconfig.json`, a module that fails to load, several Vitest projects, or an import that resolves outside the copy.
+
+A test that was tried and not proven is `rejected`: it passes on the mutant (no input found tells them apart), fails on your code, is flaky, has a type error, times out or errors.
+
 ## Output
 
 The text report shows, in this order, the diff scope, a coverage summary, the findings most severe first, how many findings were ignored and by what, stale and not-evaluated baseline entries, everything that was skipped, every fault site that handled its fault, every invalid mutant grouped by its reason, everything inconclusive with its reason, test files that replace HTTP entry points, the phase outcomes, and a result line. It lists the first 20 findings and counts the rest, as in "68 more findings not shown; --all-findings or --json lists every finding"; `--all-findings` lists them all.
@@ -248,7 +285,7 @@ Every duration is in whole milliseconds. Nothing in scope is dropped silently: w
 
 ### JSON report fields, schema version 1
 
-Every field below is present in every report; `| null` marks the ones that can be `null`. From here on the schema only grows: fields are added, never removed, renamed or retyped, without raising `schemaVersion`.
+Every field below is present in every report, except those marked "with `--suggest`"; `| null` marks the ones that can be `null`. From here on the schema only grows: fields are added, never removed, renamed or retyped, without raising `schemaVersion`.
 
 ```
 schemaVersion: 1
@@ -305,8 +342,23 @@ coverage: {
     reason, summary, path: "fetch" | "http", tests: string[], reachedFrom: string[]
   }[]
 }
+suggestions: {                  (with --suggest)
+  groupId: string
+  status: "verified" | "rejected" | "refused" | "not-attempted"
+  mutantIds: string[]
+  file: string
+  testName: string | null
+  path: string | null
+  applyTo: string | null
+  reason: string | null
+  detail: string | null
+}[]
+suggestionSummary: {            (with --suggest)
+  verified, rejected, refused, notAttempted, budgetMs, spentMs
+}
 
 Finding: {
+  id: string                    (with --suggest, in findings only)
   source: "mutation" | "fault"
   kind, file, line, column, functionName: string | null, message, groupId: string | null
   severity: { score, level: "high" | "medium" | "low", base, prior }
@@ -320,6 +372,20 @@ BaselineEntry:
 ```
 
 `reachedFrom`, on a fault finding and on a fault site, lists the changed functions that put the site in scope, each as `"file function"`: the site's own function when the call itself changed, or the changed callers a wrapper outside the diff was reached through.
+
+With `--suggest`, `suggestions` has one entry per finding group, status, reason and test; see [Suggested tests](#suggested-tests):
+
+- `groupId`: the finding group, as in `findingGroups[].id`. Only groups of survivors appear.
+- `status`: `verified` (proven), `rejected` (tried, not proven), `refused` (not tried, bruise cannot suggest for this code), `not-attempted` (over the level's group limit, or the time ran out).
+- `mutantIds`: the `findings[].id` of each mutant the entry speaks for. An id is stable for the same code.
+- `file`: the source file.
+- `testName`, `path`, `applyTo`: the test's name, the suggestion file, and where to copy it; `null` unless verified.
+- `reason`: why it is not verified, as the text report shows it; `null` when verified.
+- `detail`: what was seen, such as the compiler's message; `null` when there is no more to say.
+
+`suggestionSummary` counts the entries of each status (`verified`, `rejected`, `refused`, `notAttempted`), and gives `budgetMs`, the slice, and `spentMs`, the time used of it. Neither is part of the report's `budgetMs` and `spentMs`.
+
+The plan's JSON, with `--suggest`, has `suggestions`: `budgetMs` (the upper bound), `maxGroups`, `estimateMs`, `msPerGroup` and `calibrated`.
 
 ## Terminal output
 
@@ -365,9 +431,9 @@ The 256-colour value is the nearest entry of the 6x6x6 colour cube or the graysc
 
 ## Files bruise writes
 
-bruise writes only to two folders at the target root, and both are removed or git-ignored so that `git status` and the diff scope never see them.
+bruise writes only to two folders at the target root, and both are removed or git-ignored so that `git status` and the diff scope never see them. With `--suggest` it also copies the repository to the OS temp directory, without `node_modules` (linked instead), `.git` or build output, and deletes the copy when the run ends.
 
-- `.bruise/` holds the timings, the fault runs' scratch files and Stryker's empty config. It contains a `.gitignore` with `*` and stays between runs.
+- `.bruise/` holds the timings, the fault runs' scratch files, Stryker's empty config and, with `--suggest`, the suggestion files. It contains a `.gitignore` with `*` and stays between runs.
 - `.bruise-stryker/` holds Stryker's sandbox copy of the project during a mutation run. It sits one folder below the target root because Stryker rewrites a tsconfig's relative `extends` and `references` on the assumption that its sandbox is two folders deep, as in `.bruise-stryker/sandbox-x`; a deeper folder breaks a package that extends a config outside its own folder, as in a monorepo. The folder has a `.gitignore` with `*` and an `owner` file naming the bruise process. It is removed when the run ends, whether it finishes, is stopped by the budget or fails. A folder left by a crashed run is removed at the next start unless its owner process is still running; in that case the new run stops with an error naming it. A folder of that name that bruise did not create is never deleted.
 
 While a run is going, `.bruise-stryker/` holds copies of the project's test files. TypeScript ignores it, because `tsc` skips folders that start with a dot. Vitest's default `include` and ESLint's default file search do not: a Vitest or ESLint run of the target during a bruise run finds the copies unless its config excludes the folder:

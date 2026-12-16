@@ -105,6 +105,19 @@ describe('the run command with --plan', () => {
   });
 });
 
+describe('the run command with --suggest', () => {
+  it('asks the run and the plan for suggestions', async () => {
+    expect((await cli(['run', '--level', 'poke', '--suggest'])).calls[0]?.suggest).toBe(true);
+    expect((await cli(['run', '--plan', '--level', 'poke', '--suggest'])).plans[0]?.suggest).toBe(true);
+  });
+
+  it('names both options in the help', async () => {
+    const run = await cli(['--help']);
+    expect(run.stdout).toContain('--suggest       run only: propose tests for surviving mutants');
+    expect(run.stdout).toContain('--show-suggestions  with --suggest');
+  });
+});
+
 describe('target test output', () => {
   it('is not passed on without --verbose', async () => {
     const run = await cli(['run', '--level', 'poke']);

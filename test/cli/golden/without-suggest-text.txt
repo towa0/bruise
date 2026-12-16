@@ -1,0 +1,26 @@
+exit 1
+--- stderr
+
+--- stdout
+Poke run, budget 120.0 s, spent 45.3 s, seed 42
+Diff: 2222222 against origin/main (merge base 1111111)
+
+Scope: 2 changed source files, 0 changed test files
+  src/clients/ledger.ts
+  src/discount.ts
+
+Coverage: 12 mutants and 3 call sites checked
+  nothing in scope was left unchecked
+
+Findings, most severe first:
+  1. [medium 55] src/discount.ts:3:7
+    survived: EqualityOperator mutant survived every test that covers it: orderTotal > 120
+
+Handled (1):
+  src/clients/profile.ts:7:26 in fetchProfile, http-500: status-checked, threw at src/clients/profile.ts:9
+
+Phases:
+  mutation completed 30.0 s of 84.0 s
+  faults completed 15.0 s of 90.0 s
+
+Result: 1 finding (exit 1)

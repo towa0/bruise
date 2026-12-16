@@ -19,6 +19,10 @@ export interface CliOptions {
   readonly color: boolean | undefined;
   /** False with --no-banner. */
   readonly banner: boolean;
+  /** Present, and true, only with --suggest. */
+  readonly suggest?: true;
+  /** Present, and true, only with --show-suggestions. */
+  readonly showSuggestions?: true;
 }
 
 export interface BaselineCliOptions {
@@ -40,7 +44,7 @@ export type ParsedArgs =
 
 export const USAGE = [
   'Usage: bruise run --level poke|prod|shake [--plan] [--base <ref>] [--json] [--strict] [--verbose] [--seed <n>] [--cwd <dir>]',
-  '                  [--all-findings] [--color | --no-color] [--no-banner]',
+  '                  [--all-findings] [--suggest [--show-suggestions]] [--color | --no-color] [--no-banner]',
   '       bruise baseline --level poke|prod|shake [--prune] [--base <ref>] [--verbose] [--seed <n>] [--cwd <dir>]',
   '',
   'run checks the branch; baseline runs the same check and writes its findings to bruise-baseline.json.',
@@ -53,6 +57,10 @@ export const USAGE = [
   '  --json          run only: print the versioned JSON report instead of text',
   '  --strict        run only: exit 2 whenever anything in scope was not checked',
   '  --all-findings  run only: list every finding and handled fault site in the text report, not only the first 20 and 10',
+  '  --suggest       run only: propose tests for surviving mutants, each proven on your code and on the mutant, in',
+  "                  extra time on top of the level's budget; runs your exported functions with generated inputs",
+  '                  in a temporary copy of the repository',
+  '  --show-suggestions  with --suggest: print the code of the suggested tests in the text report',
   "  --verbose       pass on what the project's own tests print, to stderr",
   '  --seed <n>      breaks ties when a cap or the budget forces a choice; picked and printed when omitted',
   '  --cwd <dir>     the project to check; default the current directory',
@@ -110,7 +118,7 @@ export function parseCliArgs(argv: readonly string[], defaultCwd: string): Parse
   const cwd = path.resolve(defaultCwd, values.cwd ?? '.');
 
   if (command === 'baseline') {
-    const runOnly = (['plan', 'json', 'strict', 'all-findings', 'color', 'no-color', 'no-banner'] as const).find((name) => values[name] === true);
+    const runOnly = (['plan', 'json', 'strict', 'all-findings', 'suggest', 'show-suggestions', 'color', 'no-color', 'no-banner'] as const).find((name) => values[name] === true);
     if (runOnly !== undefined) return { kind: 'error', message: `--${runOnly} only applies to bruise run` };
     return {
       kind: 'baseline',
@@ -119,6 +127,7 @@ export function parseCliArgs(argv: readonly string[], defaultCwd: string): Parse
   }
   if (values.prune === true) return { kind: 'error', message: '--prune only applies to bruise baseline' };
   if (values.color === true && values['no-color'] === true) return { kind: 'error', message: '--color and --no-color cannot be used together' };
+  if (values['show-suggestions'] === true && values.suggest !== true) return { kind: 'error', message: '--show-suggestions only applies with --suggest' };
 
   return {
     kind: 'run',
@@ -134,6 +143,8 @@ export function parseCliArgs(argv: readonly string[], defaultCwd: string): Parse
       plan: values.plan === true,
       color: values.color === true ? true : values['no-color'] === true ? false : undefined,
       banner: values['no-banner'] !== true,
+      ...(values.suggest === true ? { suggest: true as const } : {}),
+      ...(values['show-suggestions'] === true ? { showSuggestions: true as const } : {}),
     },
   };
 }
@@ -149,6 +160,8 @@ function parse(argv: readonly string[]) {
       json: { type: 'boolean' },
       strict: { type: 'boolean' },
       'all-findings': { type: 'boolean' },
+      suggest: { type: 'boolean' },
+      'show-suggestions': { type: 'boolean' },
       verbose: { type: 'boolean' },
       seed: { type: 'string' },
       cwd: { type: 'string' },

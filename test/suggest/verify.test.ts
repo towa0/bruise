@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createTestProject, type TestProject } from './project.js';
 import { removeTree, startBudget, type MutantStatus } from '../../src/core/index.js';
 import { spanPattern, type SpanMutant } from '../../src/stryker-adapter/spans.js';
 import { estimateSuggestMs, SUGGEST_LIMITS } from '../../src/suggest/budget.js';
@@ -139,6 +140,105 @@ describe('verification of one source file', () => {
     const verification = request({ kills: { m1: [1] } });
     await verifyFile(verification);
     expect(fs.existsSync(path.join(verification.workspace.targetRoot, verification.applyTo))).toBe(false);
+  });
+});
+
+const second = { ...FN, name: 'g' } as TargetFunction;
+/** Each plain run, Stryker run and type check takes this long on the manual clock. */
+const STEP_MS = 10;
+
+/** Two functions of one file, verified against a clock that only the fake tools move. */
+function twoFunctions(behaviour: Behaviour, budgetMs: number): VerifyRequest {
+  let clock = 0;
+  const base = request(behaviour);
+  const tools = base.tools as VerifyTools;
+  const timed: VerifyTools = {
+    runTestFile: (file, timeoutMs) => {
+      clock += STEP_MS;
+      return tools.runTestFile(file, timeoutMs);
+    },
+    runSpans: (sites, file, timeoutMs) => {
+      clock += STEP_MS;
+      return tools.runSpans(sites, file, timeoutMs);
+    },
+    typecheck: (file) => tools.typecheck(file),
+  };
+  const functions: VerifyFunction[] = [
+    { fn: FN, mutants: [mutant('m1', 1)], cases: [probed(1)] },
+    { fn: second, mutants: [{ ...mutant('m2', 10), groupId: 'g2' }], cases: [probed(2)] },
+  ];
+  return { ...base, functions, tools: timed, budget: startBudget(budgetMs, () => clock) };
+}
+
+/** Like inputOf, for the two-function file: candidate 0 is the input 1 and candidate 1 the input 2. */
+const BOTH: Behaviour = { kills: { m1: [1], m2: [2] } };
+
+describe('a budget that runs out in the middle of a file', () => {
+  // One function takes two candidate runs, two confirming runs and one confirming mutation: 5 steps.
+  it('keeps what was confirmed and leaves only the unfinished function not attempted', async () => {
+    const result = await verifyFile(twoFunctions(BOTH, 8 * STEP_MS));
+    expect(result.verified).toEqual([{ groupId: 'g1', testName: 'f returns 2 for 1', mutantIds: ['m1'] }]);
+    expect(result.unproven).toMatchObject([{ groupId: 'g2', status: 'not-attempted', reason: 'budget', mutantIds: ['m2'] }]);
+    expect(result.text).toContain('expect(f(1)).toBe(2);');
+    expect(result.text).not.toContain('g(2)');
+  });
+
+  it('proves both when there is time for both', async () => {
+    const result = await verifyFile(twoFunctions(BOTH, 100 * STEP_MS));
+    expect(result.verified.map((test) => test.mutantIds)).toEqual([['m1'], ['m2']]);
+    expect(result.unproven).toEqual([]);
+    expect(result.text).toContain('expect(g(2)).toBe(4);');
+  });
+
+  it('keeps a rejection that was reached before the budget ran out', async () => {
+    const result = await verifyFile(twoFunctions({ kills: { m2: [2] } }, 3 * STEP_MS));
+    expect(result.unproven).toMatchObject([
+      { groupId: 'g1', status: 'rejected', reason: 'passes-on-mutant' },
+      { groupId: 'g2', status: 'not-attempted', reason: 'budget' },
+    ]);
+  });
+});
+
+describe('a test that does not type-check, with the real type check', () => {
+  let project: TestProject;
+  beforeAll(() => {
+    project = createTestProject({ 'src/a.ts': 'export const f = (n: number): number => n * 2;\n' });
+  });
+  afterAll(() => project.cleanup());
+
+  /** Only the type check is real: a candidate whose argument the parameter does not take is what makes it fail. */
+  async function verify(args: readonly (number | string)[]) {
+    const base = request({ kills: {} });
+    const workspace = { root: project.dir, targetRoot: project.dir, dispose: () => undefined };
+    const testFile = path.join(project.dir, base.applyTo);
+    const names = (): string[] => [...fs.readFileSync(testFile, 'utf8').matchAll(/it\('(.*)', \(\) =>/g)].map((match) => match[1] as string);
+    return verifyFile({
+      ...base,
+      workspace,
+      functions: [
+        {
+          fn: FN,
+          mutants: [mutant('m1', 1)],
+          cases: args.map((arg, rank) => ({ candidate: { args: [arg], source: 'boundary' as const, rank }, outcome: { kind: 'value' as const, json: 4 } })),
+        },
+      ],
+      tools: {
+        runTestFile: () => Promise.resolve({ timedOut: false, output: '', file: { message: '', tests: names().map((name) => ({ name, passed: true, message: '' })) } }),
+        runSpans: (sites) => Promise.resolve({ outcome: 'completed' as const, error: null, mutants: sites.map((site) => ({ ...site, status: 'Killed' as const, killedBy: names() })) }),
+      },
+    });
+  }
+
+  it('rejects it with the compiler message', async () => {
+    const result = await verify(['two']);
+    expect(result.unproven).toMatchObject([{ status: 'rejected', reason: 'type-error', detail: expect.stringContaining("not assignable to parameter of type 'number'") as string }]);
+    expect(result.text).toBeNull();
+  });
+
+  it('takes another candidate that does type-check', async () => {
+    const result = await verify(['two', 2]);
+    expect(result.verified.map((test) => test.testName)).toEqual(['f returns 4 for 2']);
+    expect(result.text).not.toContain('two');
   });
 });
 

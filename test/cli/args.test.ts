@@ -47,6 +47,12 @@ describe('command line parsing', () => {
     expect(error(['baseline', '--level', 'poke', '--all-findings'])).toBe('--all-findings only applies to bruise run');
   });
 
+  it('reads --suggest and --show-suggestions, for run only and the second only with the first', () => {
+    expect(parseCliArgs(['run', '--level', 'poke', '--suggest', '--show-suggestions'], CWD)).toMatchObject({ options: { suggest: true, showSuggestions: true } });
+    expect(error(['run', '--level', 'poke', '--show-suggestions'])).toBe('--show-suggestions only applies with --suggest');
+    expect(error(['baseline', '--level', 'poke', '--suggest'])).toBe('--suggest only applies to bruise run');
+  });
+
   it('keeps an absolute --cwd as given', () => {
     const elsewhere = path.resolve('/elsewhere');
     expect(parseCliArgs(['run', '--level', 'prod', '--cwd', elsewhere], CWD)).toMatchObject({ options: { cwd: elsewhere } });

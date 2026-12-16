@@ -1,0 +1,34 @@
+exit 0
+--- stderr
+
+--- stdout
+Plan for a Poke run, seed 7; nothing was run
+Diff: bbbbbbb against origin/main (merge base aaaaaaa)
+
+Scope: 2 changed source files, 1 changed test file
+  src/a.ts
+  src/b.ts
+  test/a.test.ts (test)
+
+Ignored, not checked (2):
+  README.md: not TypeScript
+  vitest.config.ts: a tooling config file
+
+Mutants: total unavailable, see the files below
+  src/a.ts: 8 mutants (2 in module-level code)
+  src/b.ts: count unavailable: Unexpected token (1:5)
+  static mutants skipped: static mutants are only tested at Shake
+Mutation batches, in run order:
+  batch 1: src/a.ts, src/b.ts
+
+Fault phase: at most 3 call sites, 1 test each, faulted with blackhole
+Changed outgoing calls found in the source (1):
+  src/a.ts:12 fetch (changed line)
+  calls made through a wrapper or a client library, in the changed file or another, are found only at run time, when a test makes them
+
+Budget: 120.0 s; mutation 84.0 s, faults 36.0 s plus what the mutation phase leaves unused
+
+Estimate (uncalibrated: first runs on a project often take several times longer): about 30.0 s, derived from:
+  mutation: 1 batch x 10 s assumed Stryker start + 16 mutants x 0.5 s assumed each
+
+Result: plan only, nothing was run (exit 0)

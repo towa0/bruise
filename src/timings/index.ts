@@ -33,6 +33,19 @@ export interface RunTimings {
   readonly level: string;
   readonly mutation: MutationTimings | null;
   readonly faults: FaultTimings | null;
+  /** Present only for a run that tried to suggest tests for at least one group. */
+  readonly suggest?: SuggestTimings;
+}
+
+export interface SuggestTimings {
+  /** Finding groups that were probed and verified, or rejected. */
+  readonly groups: number;
+  readonly totalMs: number;
+}
+
+/** The most recent measurement of the suggestion slice; null where no run made one. */
+export function suggestCalibration(runs: readonly RunTimings[]): SuggestTimings | null {
+  return runs.findLast((run) => run.suggest !== undefined && run.suggest.groups > 0)?.suggest ?? null;
 }
 
 interface TimingsFile {

@@ -12,6 +12,16 @@ export const FINDINGS_SHOWN = 20;
 export interface ReportOptions extends ExitOptions {
   /** List every finding instead of the first FINDINGS_SHOWN. */
   readonly allFindings?: boolean;
+  /** Print the code of the suggested tests. */
+  readonly showSuggestions?: boolean;
+}
+
+export const SUGGESTION_CAVEAT = 'pins what the code does now; check the expected value is what you want';
+
+/** The budget as a header shows it: the run's, and the suggestion slice on top of it with --suggest. */
+export function budgetText(result: RunResult): string {
+  const slice = result.suggestions === undefined ? '' : ` + ${seconds(result.suggestions.budgetMs)} suggestions`;
+  return `${seconds(result.budgetMs)}${slice}`;
 }
 
 /** How many handled fault sites the text report lists unless asked for all of them. */
@@ -113,7 +123,7 @@ export function verdictLine(result: RunResult, options: ExitOptions): string {
 
 function header(result: RunResult): string[] {
   const preset = PRESETS[LEVELS[result.level]];
-  const lines = [`${preset.name} run, budget ${seconds(result.budgetMs)}, spent ${seconds(result.spentMs)}, seed ${result.seed}`];
+  const lines = [`${preset.name} run, budget ${budgetText(result)}, spent ${seconds(result.spentMs)}, seed ${result.seed}`];
   if (result.git !== null) {
     const { base, mergeBase, head, dirty } = result.git;
     const tree = dirty ? ', with uncommitted changes' : '';
@@ -251,6 +261,48 @@ function findingsSection(result: RunResult, options: ReportOptions): string[] {
   return lines;
 }
 
+/** A line of the suggested tests, apart so that the terminal can colour it. */
+export interface SuggestionLine {
+  readonly text: string;
+  readonly role: 'plain' | 'good' | 'secondary';
+}
+
+export function suggestedLines(result: RunResult, options: ReportOptions): SuggestionLine[] {
+  const { suggestions } = result;
+  const verified = suggestions?.entries.filter((entry) => entry.status === 'verified') ?? [];
+  if (suggestions === undefined || verified.length === 0) return [];
+  const lines: SuggestionLine[] = [{ text: `${INDENT}${SUGGESTION_CAVEAT}`, role: 'secondary' }];
+  verified.forEach((entry, index) => {
+    lines.push(
+      { text: `${INDENT}${location(entry.file, entry.line, entry.column)} kills ${entry.mutators.join(', ')}`, role: 'plain' },
+      { text: `${INDENT}${INDENT}${entry.testName ?? ''}`, role: 'good' },
+      { text: `${INDENT}${INDENT}${entry.path ?? ''}, copy to ${entry.applyTo ?? ''}`, role: 'secondary' },
+    );
+    // The file holds the tests of every entry that names it, so it is printed once, after the last of them.
+    if (options.showSuggestions !== true || verified.slice(index + 1).some((later) => later.path === entry.path)) return;
+    const file = suggestions.files.find((candidate) => candidate.path === entry.path);
+    for (const line of file?.text.trimEnd().split('\n') ?? []) lines.push({ text: line === '' ? '' : `${INDENT}${INDENT}${INDENT}${line}`, role: 'plain' });
+  });
+  return lines;
+}
+
+/** Why each survivor got no suggestion, grouped by the reason like the skipped items. */
+export function notSuggestedLines(result: RunResult): { title: string; lines: string[] } | null {
+  const others = result.suggestions?.entries.filter((entry) => entry.status !== 'verified') ?? [];
+  if (others.length === 0) return null;
+  const groups = new Map<string, typeof others>();
+  for (const entry of others) {
+    const key = `${entry.status}: ${entry.reason ?? ''}`;
+    groups.set(key, [...(groups.get(key) ?? []), entry]);
+  }
+  const lines: string[] = [];
+  for (const [key, group] of groups) {
+    const places = [...new Set(group.map((entry) => location(entry.file, entry.line)))];
+    lines.push(`${INDENT}${key} (${plural(group.length, 'item')})`, `${INDENT}${INDENT}${places.join(', ')}`);
+  }
+  return { title: `Not suggested (${others.length}):`, lines };
+}
+
 /** One handled site as its location, then "kind: verdict, evidence"; the verdict is kept apart for the terminal to colour. */
 export interface HandledLine {
   readonly lead: string;
@@ -386,6 +438,8 @@ export type SectionName =
   | 'scope'
   | 'coverage'
   | 'findings'
+  | 'suggested'
+  | 'not-suggested'
   | 'ignored'
   | 'baseline'
   | 'skipped'
@@ -403,12 +457,16 @@ export interface TextSection {
 
 /** The report's sections in order, empty ones left out; the plain report joins them with a blank line. */
 export function textSections(result: RunResult, options: ReportOptions = {}): TextSection[] {
+  const suggested = suggestedLines(result, options).map((line) => line.text);
+  const notSuggested = notSuggestedLines(result);
   const sections: TextSection[] = [
     { name: 'header', lines: header(result) },
     { name: 'error', lines: result.status === 'error' ? [`Error: ${firstErrorLine(result.error) ?? 'unknown error'}`] : [] },
     { name: 'scope', lines: scopeSection(result) },
     { name: 'coverage', lines: coverageSection(result) },
     { name: 'findings', lines: findingsSection(result, options) },
+    { name: 'suggested', lines: suggested.length === 0 ? [] : ['Suggested tests (verified):', ...suggested] },
+    { name: 'not-suggested', lines: notSuggested === null ? [] : [notSuggested.title, ...notSuggested.lines] },
     { name: 'ignored', lines: ignoredSection(result) },
     { name: 'baseline', lines: baselineSection(result) },
     { name: 'skipped', lines: groupedSection('Skipped', result.skipped, (entry) => `${sourceOf(entry)}: ${entry.reason}`) },

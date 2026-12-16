@@ -1,0 +1,33 @@
+exit 1
+--- stderr
+[1m[38;2;180;159;253mbruise 9.9.9[39m[22m  [38;2;156;163;175mfind the soft spots in your tests[39m
+--- stdout
+[1m[38;2;180;159;253mPoke run, budget 120.0 s, spent 45.3 s, seed 42[39m[22m
+Diff: 2222222 against origin/main (merge base 1111111)
+
+[1m[38;2;180;159;253mScope: 2 changed source files, 0 changed test files[39m[22m
+  src/clients/ledger.ts
+  src/discount.ts
+
+[1m[38;2;180;159;253mCoverage: 12 mutants and 3 call sites checked[39m[22m
+[38;2;132;204;22m  nothing in scope was left unchecked[39m
+
+[1m[38;2;180;159;253mFindings, most severe first:[39m[22m
+[1msrc/discount.ts:3:7[22m [38;2;96;165;250m[medium 55][39m
+[38;2;156;163;175m    survived: EqualityOperator mutant survived every test that covers it: orderTotal > 120[39m
+
+[1m[38;2;180;159;253mHandled (1):[39m[22m
+[38;2;156;163;175m  src/clients/profile.ts:7:26 in fetchProfile, http-500: [39m[38;2;132;204;22mstatus-checked[39m[38;2;156;163;175m, threw at src/clients/profile.ts:9[39m
+
+[1m[38;2;180;159;253mPhases:[39m[22m
+  mutation [38;2;132;204;22mcompleted[39m 30.0 s of 84.0 s
+  faults [38;2;132;204;22mcompleted[39m 15.0 s of 90.0 s
+
+[38;2;156;163;175m+-----------------------------------------------------------+[39m
+[38;2;156;163;175m|[39m [1m[38;2;180;159;253mSummary[39m[22m                                                   [38;2;156;163;175m|[39m
+[38;2;156;163;175m|[39m Mutants  [38;2;132;204;22mkilled 9[39m, [38;2;180;159;253msurvived 3[39m, invalid 0, not tested 0    [38;2;156;163;175m|[39m
+[38;2;156;163;175m|[39m Faults   blackhole: [38;2;132;204;22mhandled 2[39m, [38;2;180;159;253mfindings 1[39m, inconclusive 0 [38;2;156;163;175m|[39m
+[38;2;156;163;175m|[39m Time     45.3 s of 120.0 s                                [38;2;156;163;175m|[39m
+[38;2;156;163;175m+-----------------------------------------------------------+[39m
+
+[1m[38;2;180;159;253mResult: 1 finding (exit 1)[39m[22m

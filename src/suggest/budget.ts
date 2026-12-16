@@ -1,4 +1,7 @@
 import type { Intensity } from '../core/index.js';
+import type { SuggestTimings } from '../timings/index.js';
+
+export type { SuggestTimings };
 
 export interface SuggestLimits {
   /** Most finding groups a run tries to suggest tests for. */
@@ -12,12 +15,6 @@ export const SUGGEST_LIMITS: Readonly<Record<Intensity, SuggestLimits>> = {
   2: { maxGroups: 3, budgetMs: 120_000 },
   3: { maxGroups: 10, budgetMs: 240_000 },
 };
-
-/** What an earlier run measured. */
-export interface SuggestTimings {
-  readonly groups: number;
-  readonly totalMs: number;
-}
 
 /** Used until a run has measured its own: a workspace copy, two probes, three Vitest runs and two Stryker runs. */
 export const DEFAULT_GROUP_MS = 45_000;

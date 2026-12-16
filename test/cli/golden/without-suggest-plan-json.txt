@@ -1,0 +1,116 @@
+exit 0
+--- stderr
+
+--- stdout
+{
+  "report": "plan",
+  "schemaVersion": 1,
+  "status": "planned",
+  "exitCode": 0,
+  "error": null,
+  "level": "poke",
+  "preset": {
+    "name": "Poke",
+    "budgetMs": 120000,
+    "mutationShare": 0.7,
+    "mutators": [
+      "ConditionalExpression",
+      "EqualityOperator",
+      "LogicalOperator",
+      "BooleanLiteral",
+      "BlockStatement",
+      "UnaryOperator"
+    ],
+    "maxFaultedCallSites": 3,
+    "testsPerCallSite": 1
+  },
+  "seed": 7,
+  "git": {
+    "base": "origin/main",
+    "mergeBase": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "dirty": false
+  },
+  "scope": {
+    "mode": "diff",
+    "changedSourceFiles": [
+      "src/a.ts",
+      "src/b.ts"
+    ],
+    "changedTestFiles": [
+      "test/a.test.ts"
+    ],
+    "boundaryFiles": [],
+    "ignoredFiles": [
+      {
+        "file": "README.md",
+        "reason": "not-typescript"
+      },
+      {
+        "file": "vitest.config.ts",
+        "reason": "config-file"
+      }
+    ],
+    "notes": [],
+    "notChecked": []
+  },
+  "vitestConfig": "vitest.config.ts",
+  "runWouldFail": null,
+  "mutation": {
+    "total": null,
+    "files": [
+      {
+        "file": "src/a.ts",
+        "mutants": 8,
+        "moduleLevel": 2,
+        "reason": null
+      },
+      {
+        "file": "src/b.ts",
+        "mutants": null,
+        "moduleLevel": null,
+        "reason": "count unavailable: Unexpected token (1:5)"
+      }
+    ],
+    "batches": [
+      [
+        "src/a.ts",
+        "src/b.ts"
+      ]
+    ],
+    "ignoreStatic": true,
+    "staticReason": "static mutants are only tested at Shake",
+    "notRun": null
+  },
+  "faults": {
+    "calls": [
+      {
+        "file": "src/a.ts",
+        "line": 12,
+        "callee": "fetch",
+        "scopeKind": "changed"
+      }
+    ],
+    "kinds": [
+      "blackhole"
+    ],
+    "maxCallSites": 3,
+    "testsPerCallSite": 1,
+    "notRun": null
+  },
+  "budget": {
+    "totalMs": 120000,
+    "mutationMs": 84000,
+    "faultMs": 36000
+  },
+  "estimate": {
+    "isEstimate": true,
+    "totalMs": 30000,
+    "mutationMs": 18000,
+    "faultMs": 12000,
+    "calibrated": false,
+    "derivation": [
+      "mutation: 1 batch x 10 s assumed Stryker start + 16 mutants x 0.5 s assumed each"
+    ]
+  }
+}

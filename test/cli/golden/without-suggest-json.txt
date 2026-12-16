@@ -1,0 +1,130 @@
+exit 1
+--- stderr
+
+--- stdout
+{
+  "schemaVersion": 1,
+  "status": "completed",
+  "statusReason": null,
+  "exitCode": 1,
+  "strict": false,
+  "error": null,
+  "level": "poke",
+  "preset": {
+    "name": "Poke",
+    "budgetMs": 120000,
+    "mutationShare": 0.7
+  },
+  "budgetMs": 120000,
+  "spentMs": 45250,
+  "seed": 42,
+  "git": {
+    "base": "origin/main",
+    "mergeBase": "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "dirty": false
+  },
+  "scope": {
+    "mode": "diff",
+    "changedSourceFiles": [
+      "src/clients/ledger.ts",
+      "src/discount.ts"
+    ],
+    "changedTestFiles": [],
+    "boundaryFiles": [],
+    "ignoredFiles": [
+      {
+        "file": "README.md",
+        "reason": "not-typescript"
+      }
+    ],
+    "notes": []
+  },
+  "phases": [
+    {
+      "name": "mutation",
+      "status": "completed",
+      "statusReason": null,
+      "detail": null,
+      "budgetMs": 84000,
+      "spentMs": 30000,
+      "timings": null
+    },
+    {
+      "name": "faults",
+      "status": "completed",
+      "statusReason": null,
+      "detail": null,
+      "budgetMs": 90000,
+      "spentMs": 15000,
+      "timings": null
+    }
+  ],
+  "findings": [
+    {
+      "source": "mutation",
+      "kind": "survived",
+      "file": "src/discount.ts",
+      "line": 3,
+      "column": 7,
+      "functionName": null,
+      "message": "EqualityOperator mutant survived every test that covers it: orderTotal > 120",
+      "groupId": null,
+      "severity": {
+        "score": 55,
+        "level": "medium",
+        "base": 55,
+        "prior": 0
+      },
+      "mutation": {
+        "mutatorName": "EqualityOperator",
+        "replacement": "orderTotal > 120",
+        "status": "Survived",
+        "endLine": 3,
+        "endColumn": 24,
+        "coveredBy": [
+          "test/discount.test.ts#applies"
+        ],
+        "statement": null
+      },
+      "fault": null
+    }
+  ],
+  "findingGroups": [],
+  "ignored": [],
+  "baseline": null,
+  "coverage": {
+    "checked": {
+      "mutants": 12,
+      "invalidMutants": 0,
+      "callSites": 3
+    },
+    "invalid": [],
+    "invalidExcluded": false,
+    "notTested": [],
+    "skipped": [],
+    "inconclusive": [],
+    "conflicts": [],
+    "faultSites": [
+      {
+        "file": "src/clients/profile.ts",
+        "line": 7,
+        "column": 26,
+        "functionName": "fetchProfile",
+        "faultKind": "http-500",
+        "verdict": "status-checked",
+        "outcome": "handled",
+        "findingKind": null,
+        "reason": "the code checked the status of the 500 response; the code raised its own error at src/clients/profile.ts:9: Error: profile request failed with 500",
+        "summary": "threw at src/clients/profile.ts:9",
+        "path": "fetch",
+        "tests": [
+          "test/profile.test.ts > loads a profile"
+        ],
+        "reachedFrom": [
+          "src/clients/profile.ts fetchProfile"
+        ]
+      }
+    ]
+  }
+}

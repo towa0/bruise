@@ -35,7 +35,8 @@ import {
 import { findVitestConfig, missingConfigMessage } from '../orchestrator/target.js';
 import { planBatches } from '../stryker-adapter/index.js';
 import { computeBoundary, type Boundary, type BoundaryOptions } from '../test-only-scoper/index.js';
-import { calibrate, readTimings, type Calibration, type RunTimings } from '../timings/index.js';
+import { DEFAULT_GROUP_MS, estimateSuggestMs, SUGGEST_LIMITS } from '../suggest/budget.js';
+import { calibrate, readTimings, suggestCalibration, type Calibration, type RunTimings } from '../timings/index.js';
 import { countMutants, type MutantCount, type MutantCountRequest } from './mutants.js';
 
 export { countMutants } from './mutants.js';
@@ -62,7 +63,19 @@ export interface PlanOptions {
   readonly level: Level;
   readonly base?: string;
   readonly seed?: number;
+  readonly suggest?: boolean;
   readonly deps?: Partial<PlanDeps>;
+}
+
+export interface PlanSuggestions {
+  /** The slice a run would add on top of its budget: the most suggestions can take. */
+  readonly budgetMs: number;
+  readonly maxGroups: number;
+  /** For as many groups as the level allows; a run with fewer survivors takes less. */
+  readonly estimateMs: number;
+  readonly msPerGroup: number;
+  /** Whether msPerGroup was measured on an earlier run of this project. */
+  readonly calibrated: boolean;
 }
 
 export interface PlanMutation {
@@ -129,6 +142,8 @@ export interface RunPlan {
   readonly faults: PlanFaults | null;
   readonly budget: PlanBudget;
   readonly estimate: PlanEstimate | null;
+  /** Present only with --suggest. */
+  readonly suggestions?: PlanSuggestions;
 }
 
 function messageOf(error: unknown): string {
@@ -332,11 +347,24 @@ export async function planRun(options: PlanOptions): Promise<RunPlan> {
     notRun: faultsInScope ? null : planned.scope.mode === 'test-only' ? TEST_ONLY_NO_FAULTS : 'no TypeScript source in scope to fault',
   };
 
-  const calibration = calibrate(deps.readTimings(targetRoot));
+  const timings = deps.readTimings(targetRoot);
+  const calibration = calibrate(timings);
+  const planSuggestions = (): PlanSuggestions => {
+    const measured = suggestCalibration(timings);
+    const { budgetMs: sliceMs, maxGroups } = SUGGEST_LIMITS[intensity];
+    return {
+      budgetMs: sliceMs,
+      maxGroups,
+      estimateMs: estimateSuggestMs(intensity, maxGroups, measured),
+      msPerGroup: measured === null ? DEFAULT_GROUP_MS : Math.round(measured.totalMs / measured.groups),
+      calibrated: measured !== null,
+    };
+  };
   const mutationEstimate = estimateMutation(mutation, planned.mutationRanges, preset, budget.mutationMs, calibration);
   const faultEstimate = estimateFaults(faults, preset.budgetMs - mutationEstimate.ms, calibration);
   return {
     ...found,
+    ...(options.suggest === true && mutationInScope ? { suggestions: planSuggestions() } : {}),
     status: 'planned',
     runWouldFail: baselineProblem ?? (config === null ? missingConfigMessage(targetRoot) : null),
     mutation,

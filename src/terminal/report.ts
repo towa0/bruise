@@ -1,13 +1,16 @@
 import { exitCodeOf, type ExitOptions, type Finding, type RunResult } from '../orchestrator/index.js';
 import {
+  budgetText,
   entryDetails,
   findingList,
   GROUP_HINT,
   groupHeadline,
   handledLines,
   hiddenFindingsLine,
+  notSuggestedLines,
   plural,
   seconds,
+  suggestedLines,
   textSections,
   verdictLine,
   type ReportOptions,
@@ -47,6 +50,16 @@ function handledSection(result: RunResult, options: ReportOptions, theme: Theme)
     ...section.lines.map(({ lead, verdict, tail }) => `${theme.dim(lead)}${theme.good(verdict)}${theme.dim(tail)}`),
     ...(section.overflow === null ? [] : [theme.dim(section.overflow)]),
   ];
+}
+
+function suggestedSection(title: string, result: RunResult, options: ReportOptions, theme: Theme): string[] {
+  const paint = { plain: (text: string) => text, good: theme.good, secondary: theme.dim };
+  return [theme.title(title), ...suggestedLines(result, options).map(({ text, role }) => paint[role](text))];
+}
+
+function notSuggestedSection(result: RunResult, theme: Theme): string[] {
+  const section = notSuggestedLines(result);
+  return section === null ? [] : [theme.title(section.title), ...section.lines.map(theme.dim)];
 }
 
 function phaseLine(line: string, theme: Theme): string {
@@ -104,7 +117,7 @@ function summaryLines(result: RunResult, theme: Theme): string[] {
     theme.title('Summary'),
     `Mutants  ${mutants}`,
     ...faults.map((line, index) => `${index === 0 ? 'Faults   ' : '         '}${line}`),
-    `Time     ${seconds(result.spentMs)} of ${seconds(result.budgetMs)}`,
+    `Time     ${seconds(result.spentMs)} of ${result.suggestions === undefined ? '' : 'budget '}${budgetText(result)}`,
   ];
 }
 
@@ -139,6 +152,8 @@ export function renderFancyText(result: RunResult, options: ReportOptions, theme
     if (section.name === 'result') return [];
     if (section.name === 'findings') return [findingsSection(result, options, theme)];
     if (section.name === 'handled') return [handledSection(result, options, theme)];
+    if (section.name === 'suggested') return [suggestedSection(section.lines[0] ?? '', result, options, theme)];
+    if (section.name === 'not-suggested') return [notSuggestedSection(result, theme)];
     return [styled(section, theme)];
   });
   const closing = result.status === 'error' ? [] : [box(summaryLines(result, theme), width, theme)];

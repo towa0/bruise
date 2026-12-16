@@ -25,6 +25,8 @@ import { runFaults, type CallSiteResult, type FaultRunRequest, type FaultRunResu
 import { runMutation, type MutationRequest, type MutationResult } from '../stryker-adapter/index.js';
 import type { ProgressListener } from '../progress/events.js';
 import { recordTimings, type FaultTimings, type MutationTimings, type RunTimings } from '../timings/index.js';
+import { suggestTests, type SuggestRequest, type SuggestResult } from '../suggest/index.js';
+import { emptySuggestions, suggestForSurvivors } from './suggest.js';
 import {
   boundaryRanges,
   computeBoundary,
@@ -71,6 +73,7 @@ export interface OrchestratorDeps {
   readonly loadVitest: (targetRoot: string) => Promise<TargetVitest>;
   readonly loadBaseline: (targetRoot: string) => Promise<Baseline>;
   readonly recordTimings: (targetRoot: string, run: RunTimings) => void;
+  readonly suggestTests: (request: SuggestRequest) => Promise<SuggestResult>;
 }
 
 const DEFAULT_DEPS: OrchestratorDeps = {
@@ -81,6 +84,7 @@ const DEFAULT_DEPS: OrchestratorDeps = {
   loadVitest: loadTargetVitest,
   loadBaseline,
   recordTimings,
+  suggestTests,
 };
 
 export interface RunOptions {
@@ -94,6 +98,8 @@ export interface RunOptions {
   readonly onTargetOutput?: (text: string) => void;
   /** Hears each phase start and end, and each mutant and faulted run that finishes. */
   readonly onProgress?: ProgressListener;
+  /** Also suggest verified tests for surviving mutants, within a slice of its own. */
+  readonly suggest?: boolean;
 }
 
 function messageOf(error: unknown): string {
@@ -294,8 +300,9 @@ export async function runBruise(options: RunOptions): Promise<RunResult> {
     faultSites: [],
     ignored: [],
     baseline: null,
-    ...partial,
+    ...(options.suggest === true ? { suggestions: emptySuggestions(intensity) } : {}),
     spentMs: Math.round(budget.spentMs()),
+    ...partial,
   });
   const failed = (error: unknown): RunResult => result({ status: 'error', error: messageOf(error) });
 
@@ -487,10 +494,6 @@ export async function runBruise(options: RunOptions): Promise<RunResult> {
     }
   }
 
-  if (mutationTimings !== null || faultTimings !== null) {
-    deps.recordTimings(targetRoot, { at: new Date().toISOString(), level, mutation: mutationTimings, faults: faultTimings });
-  }
-
   const ignores = applyIgnores({
     targetRoot,
     baseline,
@@ -513,14 +516,32 @@ export async function runBruise(options: RunOptions): Promise<RunResult> {
     NOTHING_CHECKED,
   );
   const { status, statusReason, invalidExcluded } = runStatus({ phases, checked, findings, invalid, skipped, inconclusive, conflicts }, plan.scope.mode);
+  const findingGroups = groupFindings(targetRoot, findings);
+  // The run's own time ends here; suggestions have a slice of their own.
+  const spentMs = Math.round(budget.spentMs());
+  const suggested =
+    options.suggest === true
+      ? await suggestForSurvivors({ targetRoot, groups: findingGroups, intensity, seed, now, suggestTests: deps.suggestTests })
+      : null;
+  if (mutationTimings !== null || faultTimings !== null) {
+    deps.recordTimings(targetRoot, {
+      at: new Date().toISOString(),
+      level,
+      mutation: mutationTimings,
+      faults: faultTimings,
+      ...(suggested === null || suggested.timings === null ? {} : { suggest: suggested.timings }),
+    });
+  }
   return result({
     status,
     statusReason,
     error: null,
+    spentMs,
+    ...(suggested === null ? {} : { suggestions: suggested.report }),
     phases,
     checked,
     findings,
-    findingGroups: groupFindings(targetRoot, findings),
+    findingGroups,
     invalid,
     invalidExcluded,
     tally: tallyOf(considered, faulted),

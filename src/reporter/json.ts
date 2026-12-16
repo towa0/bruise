@@ -1,5 +1,6 @@
 import type { BaselineEntry } from '../baseline/index.js';
 import { PRESETS, type FaultKind } from '../core/index.js';
+import { findingId } from '../orchestrator/findings.js';
 import { perFaultRunMs, perMutantMs } from '../timings/index.js';
 import {
   exitCodeOf,
@@ -16,7 +17,34 @@ import {
 /** Bumped on any change that removes, renames or retypes a field; adding a field keeps the version. */
 export const SCHEMA_VERSION = 1;
 
+export interface JsonSuggestion {
+  readonly groupId: string;
+  readonly status: 'verified' | 'rejected' | 'refused' | 'not-attempted';
+  /** The ids of the findings this speaks for. */
+  readonly mutantIds: readonly string[];
+  readonly file: string;
+  readonly testName: string | null;
+  /** The suggestion file; null unless verified. */
+  readonly path: string | null;
+  /** Where to copy it; null unless verified. */
+  readonly applyTo: string | null;
+  readonly reason: string | null;
+  readonly detail: string | null;
+}
+
+export interface JsonSuggestionSummary {
+  /** Entries of suggestions by status. */
+  readonly verified: number;
+  readonly rejected: number;
+  readonly refused: number;
+  readonly notAttempted: number;
+  readonly budgetMs: number;
+  readonly spentMs: number;
+}
+
 export interface JsonFinding {
+  /** Present only with --suggest: what suggestions[].mutantIds refers to. */
+  readonly id?: string;
   readonly source: Finding['source'];
   readonly kind: Finding['kind'];
   readonly file: string;
@@ -206,6 +234,34 @@ export interface JsonReport {
   readonly baseline: JsonBaseline | null;
   /** What was checked, and everything in scope that was not, each with its reason. */
   readonly coverage: JsonCoverage;
+  /** Present only with --suggest, as is suggestionSummary. */
+  readonly suggestions?: readonly JsonSuggestion[];
+  readonly suggestionSummary?: JsonSuggestionSummary;
+}
+
+function suggestionFields(report: NonNullable<RunResult['suggestions']>): Required<Pick<JsonReport, 'suggestions' | 'suggestionSummary'>> {
+  const count = (status: JsonSuggestion['status']): number => report.entries.filter((entry) => entry.status === status).length;
+  return {
+    suggestions: report.entries.map(({ groupId, status, mutantIds, file, testName, path, applyTo, reason, detail }) => ({
+      groupId,
+      status,
+      mutantIds: [...mutantIds],
+      file,
+      testName,
+      path,
+      applyTo,
+      reason,
+      detail,
+    })),
+    suggestionSummary: {
+      verified: count('verified'),
+      rejected: count('rejected'),
+      refused: count('refused'),
+      notAttempted: count('not-attempted'),
+      budgetMs: Math.round(report.budgetMs),
+      spentMs: Math.round(report.spentMs),
+    },
+  };
 }
 
 function severityFields({ score, level, base, prior }: Finding['severity']): JsonFinding['severity'] {
@@ -321,7 +377,10 @@ export function toJsonReport(result: RunResult, options: ExitOptions = {}): Json
       spentMs: Math.round(spentMs),
       timings: phaseTimings(timings),
     })),
-    findings: result.findings.map((entry) => finding(entry, groupIds.get(entry) ?? null)),
+    findings: result.findings.map((entry) => ({
+      ...(result.suggestions === undefined ? {} : { id: findingId(entry) }),
+      ...finding(entry, groupIds.get(entry) ?? null),
+    })),
     findingGroups: result.findingGroups.map(findingGroup),
     ignored: result.ignored.map((entry) => ({ ...finding(entry.finding, null), ignoredBy: entry.by, ignoreReason: entry.reason })),
     baseline:
@@ -358,6 +417,7 @@ export function toJsonReport(result: RunResult, options: ExitOptions = {}): Json
         reachedFrom: [...entry.reachedFrom],
       })),
     },
+    ...(result.suggestions === undefined ? {} : suggestionFields(result.suggestions)),
   };
 }
 

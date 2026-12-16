@@ -3,6 +3,7 @@ import type { FaultFindingKind, FaultKind, FaultVerdictKind, Intensity, MutantSt
 import type { IgnoredFile, ScopeNote } from '../diff-scoper/index.js';
 import type { FileConflict } from '../fault-run/index.js';
 import type { FindingKind, MutationFindingKind, Severity } from '../severity/index.js';
+import type { SuggestionStatus } from '../suggest/index.js';
 import type { FaultTimings, MutationTimings } from '../timings/index.js';
 
 export type Level = 'poke' | 'prod' | 'shake';
@@ -205,6 +206,36 @@ export interface NotTestedFile {
   readonly mutants: number | null;
 }
 
+/** A suggestion, or why there is none, for some survivors of one finding group. */
+export interface ReportedSuggestion {
+  readonly groupId: string;
+  readonly status: SuggestionStatus;
+  readonly mutantIds: readonly string[];
+  readonly file: string;
+  /** Where the first of its mutants is. */
+  readonly line: number;
+  readonly column: number;
+  readonly mutators: readonly string[];
+  readonly testName: string | null;
+  /** Repo-relative path of the suggestion file; null unless verified. */
+  readonly path: string | null;
+  /** Repo-relative path the suggestion is meant to be copied to; null unless verified. */
+  readonly applyTo: string | null;
+  /** Why it is not verified; null when it is. */
+  readonly reason: string | null;
+  /** What was seen, such as the compiler's message; null when there is no more to say. */
+  readonly detail: string | null;
+}
+
+export interface SuggestionReport {
+  readonly entries: readonly ReportedSuggestion[];
+  /** The proven bytes of each suggestion file written. */
+  readonly files: readonly { readonly path: string; readonly applyTo: string; readonly text: string }[];
+  /** A slice of its own, on top of the run's budget. */
+  readonly budgetMs: number;
+  readonly spentMs: number;
+}
+
 export interface RunResult {
   readonly status: RunStatus;
   /** Why the run is inconclusive or nothing-checkable; null for the other statuses. */
@@ -239,4 +270,6 @@ export interface RunResult {
   readonly ignored: readonly IgnoredFinding[];
   /** null when the run stopped before the baseline was read. */
   readonly baseline: BaselineReport | null;
+  /** Present only with --suggest. Suggestions never change the status or the exit code. */
+  readonly suggestions?: SuggestionReport;
 }

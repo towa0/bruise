@@ -103,7 +103,16 @@ function faultSection(plan: RunPlan): string[] {
 function budgetSection(plan: RunPlan): string[] {
   if (plan.status !== 'planned') return [];
   const { totalMs, mutationMs, faultMs } = plan.budget;
-  return [`Budget: ${seconds(totalMs)}; mutation ${seconds(mutationMs)}, faults ${seconds(faultMs)} plus what the mutation phase leaves unused`];
+  const { suggestions } = plan;
+  const slice = suggestions === undefined ? '' : ` + ${seconds(suggestions.budgetMs)} suggestions`;
+  const lines = [`Budget: ${seconds(totalMs)}${slice}; mutation ${seconds(mutationMs)}, faults ${seconds(faultMs)} plus what the mutation phase leaves unused`];
+  if (suggestions !== undefined) {
+    const { budgetMs, maxGroups, estimateMs, msPerGroup, calibrated } = suggestions;
+    lines.push(
+      `Suggestions: at most ${seconds(budgetMs)} on top, only when mutants survive; about ${seconds(estimateMs)} for ${plural(maxGroups, 'group')} at ${seconds(msPerGroup)} ${calibrated ? 'measured' : 'assumed'} each`,
+    );
+  }
+  return lines;
 }
 
 function estimateSection(plan: RunPlan): string[] {

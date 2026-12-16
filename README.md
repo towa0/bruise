@@ -43,6 +43,14 @@ Caps, mutators and how the budget is split are in [Presets](https://github.com/t
 npx bruise run --plan --level prod
 ```
 
+## Suggested tests
+
+```sh
+npx bruise run --level prod --suggest
+```
+
+For a surviving mutant, `--suggest` proposes a Vitest test and proves it first: it passes on your code and fails on the mutant. `--show-suggestions` prints the code; the files are under `.bruise/suggestions/`, and bruise never edits your source or tests. A suggestion pins what the code does now, so check that the expected value is what you want. To find inputs, bruise runs your exported functions with generated arguments in a temporary copy of the repository. What it can and cannot suggest for is in [Suggested tests](https://github.com/towa0/bruise/blob/main/docs/reference.md#suggested-tests).
+
 ## Requirements
 
 - Node.js 22.12 or later on the 22 line, or Node.js 24. These are the versions CI runs; other lines are not supported.
@@ -105,6 +113,7 @@ npx bruise run --level shake --strict --cwd packages/api
 
 - [Usage and every option](https://github.com/towa0/bruise/blob/main/docs/reference.md#usage)
 - [Plan](https://github.com/towa0/bruise/blob/main/docs/reference.md#plan) and [Presets](https://github.com/towa0/bruise/blob/main/docs/reference.md#presets)
+- [Suggested tests](https://github.com/towa0/bruise/blob/main/docs/reference.md#suggested-tests)
 - [Seed](https://github.com/towa0/bruise/blob/main/docs/reference.md#seed)
 - [Baseline and ignores](https://github.com/towa0/bruise/blob/main/docs/reference.md#baseline-and-ignores)
 - [Verdicts](https://github.com/towa0/bruise/blob/main/docs/reference.md#verdicts) and [Fault kinds](https://github.com/towa0/bruise/blob/main/docs/reference.md#fault-kinds)

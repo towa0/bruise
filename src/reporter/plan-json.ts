@@ -59,6 +59,14 @@ export interface JsonPlan {
     readonly calibrated: boolean;
     readonly derivation: readonly string[];
   } | null;
+  /** Present only with --suggest. budgetMs is the upper bound; estimateMs assumes the most groups the level tries. */
+  readonly suggestions?: {
+    readonly budgetMs: number;
+    readonly maxGroups: number;
+    readonly estimateMs: number;
+    readonly msPerGroup: number;
+    readonly calibrated: boolean;
+  };
 }
 
 export function toJsonPlan(plan: RunPlan): JsonPlan {
@@ -128,6 +136,17 @@ export function toJsonPlan(plan: RunPlan): JsonPlan {
             calibrated: estimate.calibrated,
             derivation: [...estimate.derivation],
           },
+    ...(plan.suggestions === undefined
+      ? {}
+      : {
+          suggestions: {
+            budgetMs: plan.suggestions.budgetMs,
+            maxGroups: plan.suggestions.maxGroups,
+            estimateMs: plan.suggestions.estimateMs,
+            msPerGroup: plan.suggestions.msPerGroup,
+            calibrated: plan.suggestions.calibrated,
+          },
+        }),
   };
 }
 

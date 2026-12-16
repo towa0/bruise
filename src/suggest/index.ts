@@ -99,16 +99,21 @@ function merge(suggestions: readonly Suggestion[]): Suggestion[] {
   return [...merged.values()];
 }
 
-/** A path for the suggestion that no file of the project has yet, so that copying it never overwrites one. */
-function freeApplyTo(targetRoot: string, style: TestStyle, sourceFile: string): string {
+/**
+ * A path for the suggestion that no file of the project has and no other suggestion of this run was given, so that
+ * copying it never overwrites one.
+ */
+export function freeApplyTo(targetRoot: string, style: TestStyle, sourceFile: string, taken: ReadonlySet<string> = new Set()): string {
   const first = applyToPath(style, sourceFile);
   let result = first;
-  for (let count = 2; fs.existsSync(path.join(targetRoot, result)); count += 1) result = first.replace(/\.bruise\.test\.ts$/, `.bruise-${String(count)}.test.ts`);
+  for (let count = 2; taken.has(result) || fs.existsSync(path.join(targetRoot, result)); count += 1) {
+    result = first.replace(/\.bruise\.test\.ts$/, `.bruise-${String(count)}.test.ts`);
+  }
   return result;
 }
 
 /** Confirms that what the suggestion imports is the copy's module, where the mutant is, and not the original's. */
-function guardImport(workspace: Workspace, style: TestStyle, applyTo: string, sourceFile: string): { reason: RefusalReason; detail: string | null } | null {
+export function guardImport(workspace: Workspace, style: TestStyle, applyTo: string, sourceFile: string): { reason: RefusalReason; detail: string | null } | null {
   const importer = toPosix(path.join(path.relative(workspace.root, workspace.targetRoot), applyTo));
   const specifier = importSpecifier(style, applyTo, sourceFile);
   if (specifier.startsWith('.')) {
@@ -128,6 +133,8 @@ interface Run {
   readonly project: Project;
   readonly workspace: Workspace;
   readonly budget: Budget;
+  /** applyTo paths already given to a suggestion file of this run. */
+  readonly taken: Set<string>;
 }
 
 async function suggestForFile(run: Run, work: FileWork): Promise<{ suggestions: Suggestion[]; file: SuggestionFile | null }> {
@@ -151,7 +158,7 @@ async function suggestForFile(run: Run, work: FileWork): Promise<{ suggestions: 
   if (byFunction.size === 0) return { suggestions, file: null };
 
   const style = detectStyle(project.program, project.root, work.file);
-  const applyTo = freeApplyTo(request.targetRoot, style, work.file);
+  const applyTo = freeApplyTo(request.targetRoot, style, work.file, run.taken);
   const eligibleMembers = [...byFunction.values()].flatMap((entry) => entry.mutants);
   const outside = guardImport(workspace, style, applyTo, work.file);
   if (outside !== null) {
@@ -159,55 +166,56 @@ async function suggestForFile(run: Run, work: FileWork): Promise<{ suggestions: 
     return { suggestions, file: null };
   }
 
-  const functions: VerifyFunction[] = [];
-  for (const { fn, mutants } of byFunction.values()) {
-    if (budget.exhausted()) {
-      for (const member of mutants) suggestions.push(unverified(member, 'not-attempted', 'budget', null));
-      continue;
-    }
-    const unique = new Map<string, Candidate>();
-    for (const { mutant } of mutants) {
-      for (const candidate of generateCandidates({ fn, mutant, program: project.program, root: project.root }, request.seed)) {
-        const key = candidateKey(candidate);
-        if (candidate.rank < (unique.get(key)?.rank ?? Infinity)) unique.set(key, candidate);
-      }
-    }
-    const candidates = [...unique.values()].sort((a, b) => a.rank - b.rank);
-    try {
-      const probed = await probeFunction({ workspace, fn, style, applyTo, candidates, timeoutMs: budget.remainingMs() });
-      if ('refused' in probed) {
-        refuse(mutants, probed.refused.refused, probed.refused.detail);
+  // Probed just before it is verified, so that a budget that runs out keeps what was proven before it.
+  async function* probedFunctions(): AsyncGenerator<VerifyFunction> {
+    for (const { fn, mutants } of byFunction.values()) {
+      if (budget.exhausted()) {
+        for (const member of mutants) suggestions.push(unverified(member, 'not-attempted', 'budget', null));
         continue;
       }
-      if ('refused' in probed.judged) {
-        refuse(mutants, probed.judged.refused, fn.name);
-        continue;
+      const unique = new Map<string, Candidate>();
+      for (const { mutant } of mutants) {
+        for (const candidate of generateCandidates({ fn, mutant, program: project.program, root: project.root }, request.seed)) {
+          const key = candidateKey(candidate);
+          if (candidate.rank < (unique.get(key)?.rank ?? Infinity)) unique.set(key, candidate);
+        }
       }
-      const cases = probed.judged.usable.flatMap(({ candidate, outcome }): VerifyFunction['cases'][number][] => {
-        if (outcome.kind === 'value') return [{ candidate, outcome }];
-        // A throw from the blocked network is bruise's doing, not the function's behaviour.
-        return outcome.kind === 'throws' && !outcome.text.includes(NETWORK_BLOCKED_MESSAGE) ? [{ candidate, outcome }] : [];
-      });
-      functions.push({ fn, mutants, cases });
-    } catch (error) {
-      const spent = budget.exhausted();
-      for (const member of mutants) {
-        suggestions.push(
-          spent
-            ? unverified(member, 'not-attempted', 'budget', null)
-            : unverified(member, 'rejected', REJECTIONS['runtime-error'], error instanceof Error ? error.message : String(error)),
-        );
+      const candidates = [...unique.values()].sort((a, b) => a.rank - b.rank);
+      try {
+        const probed = await probeFunction({ workspace, fn, style, applyTo, candidates, timeoutMs: budget.remainingMs() });
+        if ('refused' in probed) {
+          refuse(mutants, probed.refused.refused, probed.refused.detail);
+          continue;
+        }
+        if ('refused' in probed.judged) {
+          refuse(mutants, probed.judged.refused, fn.name);
+          continue;
+        }
+        const cases = probed.judged.usable.flatMap(({ candidate, outcome }): VerifyFunction['cases'][number][] => {
+          if (outcome.kind === 'value') return [{ candidate, outcome }];
+          // A throw from the blocked network is bruise's doing, not the function's behaviour.
+          return outcome.kind === 'throws' && !outcome.text.includes(NETWORK_BLOCKED_MESSAGE) ? [{ candidate, outcome }] : [];
+        });
+        yield { fn, mutants, cases };
+      } catch (error) {
+        const spent = budget.exhausted();
+        for (const member of mutants) {
+          suggestions.push(
+            spent
+              ? unverified(member, 'not-attempted', 'budget', null)
+              : unverified(member, 'rejected', REJECTIONS['runtime-error'], error instanceof Error ? error.message : String(error)),
+          );
+        }
       }
     }
   }
-  if (functions.length === 0) return { suggestions, file: null };
 
   const result = await verifyFile({
     workspace,
     style,
     applyTo,
     sourceFile: work.file,
-    functions,
+    functions: probedFunctions(),
     budget,
     ...(request.vitestConfigFile === undefined ? {} : { vitestConfigFile: request.vitestConfigFile }),
   });
@@ -218,7 +226,9 @@ async function suggestForFile(run: Run, work: FileWork): Promise<{ suggestions: 
     const reason = entry.reason === 'budget' ? 'budget' : REJECTIONS[entry.reason];
     suggestions.push({ groupId: entry.groupId, status: entry.status, mutantIds: entry.mutantIds, file: work.file, testName: null, applyTo: null, reason, detail: entry.detail });
   }
-  return { suggestions, file: result.text === null ? null : { sourceFile: work.file, applyTo, text: result.text } };
+  if (result.text === null) return { suggestions, file: null };
+  run.taken.add(applyTo);
+  return { suggestions, file: { sourceFile: work.file, applyTo, text: result.text } };
 }
 
 /**
@@ -250,6 +260,7 @@ export async function suggestTests(request: SuggestRequest): Promise<SuggestResu
   for (const member of tried) work.set(member.mutant.file, [...(work.get(member.mutant.file) ?? []), member]);
 
   const workspace = createWorkspace({ repoRoot: request.repoRoot, targetRoot: request.targetRoot });
+  const taken = new Set<string>();
   try {
     for (const [file, fileMembers] of work) {
       if (budget.exhausted()) {
@@ -257,7 +268,7 @@ export async function suggestTests(request: SuggestRequest): Promise<SuggestResu
         continue;
       }
       try {
-        const done = await suggestForFile({ request, project: loaded, workspace, budget }, { file, members: fileMembers });
+        const done = await suggestForFile({ request, project: loaded, workspace, budget, taken }, { file, members: fileMembers });
         suggestions.push(...done.suggestions);
         if (done.file !== null) files.push(done.file);
       } catch (error) {

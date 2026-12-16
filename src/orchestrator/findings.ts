@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   firstErrorLine,
   otherCallers,
@@ -24,6 +25,20 @@ export interface PhaseItems {
   readonly invalid: readonly Item[];
   readonly skipped: readonly Item[];
   readonly inconclusive: readonly Item[];
+}
+
+/**
+ * A finding's id, the same on every run over the same code: where it is, and a hash of what sets it apart from the
+ * others that start there.
+ */
+export function findingId(finding: Finding): string {
+  const { mutation, fault } = finding;
+  const what =
+    mutation === null
+      ? [finding.kind, fault?.kind ?? '', finding.message]
+      : [mutation.endLine, mutation.endColumn, mutation.mutatorName, mutation.replacement];
+  const hash = createHash('sha256').update(JSON.stringify(what)).digest('hex').slice(0, 8);
+  return `${finding.file}:${String(finding.line)}:${String(finding.column)}:${mutation?.mutatorName ?? finding.kind}:${hash}`;
 }
 
 function mutantFinding(mutant: MutantRecord): Finding | null {

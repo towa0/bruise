@@ -106,6 +106,7 @@ export async function runCli(argv: readonly string[], io: CliIo, deps: Partial<C
         level: options.level,
         ...(options.base === undefined ? {} : { base: options.base }),
         ...(options.seed === undefined ? {} : { seed: options.seed }),
+        ...(options.suggest === undefined ? {} : { suggest: options.suggest }),
       });
     } catch (error) {
       io.stderr(`bruise: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
@@ -126,6 +127,7 @@ export async function runCli(argv: readonly string[], io: CliIo, deps: Partial<C
       ...(options.seed === undefined ? {} : { seed: options.seed }),
       ...(options.verbose ? { onTargetOutput: (text: string) => io.stderr(text) } : {}),
       ...(progress === null ? {} : { onProgress: progress.listener }),
+      ...(options.suggest === undefined ? {} : { suggest: options.suggest }),
     });
   } catch (error) {
     progress?.stop();
@@ -136,12 +138,9 @@ export async function runCli(argv: readonly string[], io: CliIo, deps: Partial<C
   const exit = { strict: options.strict };
   const theme = themeFor(colorDepth({ flag: options.color, env: terminal.env, isTTY: terminal.stdoutIsTTY, streamDepth: terminal.stdoutColorDepth() }));
   const fancy = terminal.stdoutIsTTY || theme.enabled;
+  const report = { ...exit, allFindings: options.allFindings, showSuggestions: options.showSuggestions === true };
   io.stdout(
-    options.json
-      ? renderJson(result, exit)
-      : fancy
-        ? renderFancyText(result, { ...exit, allFindings: options.allFindings }, theme, terminal.stdoutColumns())
-        : renderText(result, { ...exit, allFindings: options.allFindings }),
+    options.json ? renderJson(result, exit) : fancy ? renderFancyText(result, report, theme, terminal.stdoutColumns()) : renderText(result, report),
   );
   return exitCodeOf(result, exit);
 }
