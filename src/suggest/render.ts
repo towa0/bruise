@@ -8,6 +8,8 @@ export interface RenderedCase {
   readonly outcome: Extract<ProbeOutcome, { kind: 'value' | 'throws' }>;
   /** The mutants this case kills; each gets its comment line. */
   readonly kills: readonly MutationSite[];
+  /** The test's name; derived from the inputs and the outcome when omitted. */
+  readonly name?: string;
 }
 
 export interface RenderRequest {
@@ -118,31 +120,65 @@ export function importedEnums(request: Pick<RenderRequest, 'params'>): string[] 
   return [...names].sort();
 }
 
-/** The text of a suggestion file: one test per case, in the repository's own style. */
-export function renderSuggestion(request: RenderRequest): string {
-  const { style } = request;
+export interface RenderedBlock {
+  /** Lines of this case in the file, 1-based and inclusive, from its comment to its closing line. */
+  readonly startLine: number;
+  readonly endLine: number;
+}
+
+export interface RenderedFile {
+  readonly text: string;
+  /** One entry per case, in the order of the requests and of their cases. */
+  readonly blocks: readonly RenderedBlock[];
+}
+
+/**
+ * The text of a suggestion file for one source file: one test per case, in the repository's own style. The
+ * requests are one per exported function and share the style, the source file and the path.
+ */
+export function renderFile(requests: readonly RenderRequest[]): RenderedFile {
+  const [first] = requests;
+  if (first === undefined) return { text: '', blocks: [] };
+  const { style } = first;
   const semi = style.semicolons ? ';' : '';
   const q = (text: string): string => quote(text, style);
   const lines: string[] = [];
   const vitestNames = [...(style.describe ? ['describe'] : []), 'expect', style.testFn].sort();
   if (!style.globals) lines.push(`import { ${vitestNames.join(', ')} } from ${q('vitest')}${semi}`);
-  const specifier = importSpecifier(style, request.applyTo, request.sourceFile);
-  const names = request.isDefaultExport ? [] : [request.exportName, ...importedEnums(request)];
-  const imports = request.isDefaultExport ? `${request.exportName}${importedEnums(request).length > 0 ? `, { ${importedEnums(request).join(', ')} }` : ''}` : `{ ${names.join(', ')} }`;
+  const specifier = importSpecifier(style, first.applyTo, first.sourceFile);
+  const defaultName = requests.find((request) => request.isDefaultExport)?.exportName;
+  const named = [
+    ...new Set([
+      ...requests.filter((request) => !request.isDefaultExport).map((request) => request.exportName),
+      ...requests.flatMap((request) => importedEnums(request)),
+    ]),
+  ];
+  const braces = named.length > 0 ? `{ ${named.join(', ')} }` : null;
+  const imports = [defaultName ?? null, braces].filter((part) => part !== null).join(', ');
   lines.push(`import ${imports} from ${q(specifier)}${semi}`, '');
 
   const indent = style.describe ? style.indent : '';
-  const body: string[] = [];
-  for (const rendered of request.cases) {
-    const kills = rendered.kills.map((site) => `${site.mutatorName} at ${site.file}:${String(site.start.line)}:${String(site.start.column)}`);
-    body.push(`${indent}// bruise suggestion: kills ${kills.join(', ')}; expected value pins current behaviour`);
-    body.push(`${indent}${style.testFn}(${q(testName(request, rendered, style))}, ${request.isAsync ? 'async ' : ''}() => {`);
-    body.push(`${indent}${style.indent}${assertion(request, rendered)}${semi}`);
-    body.push(`${indent}})${semi}`, '');
+  const blocks: RenderedBlock[] = [];
+  for (const [index, request] of requests.entries()) {
+    if (index > 0) lines.push('');
+    if (style.describe) lines.push(`describe(${q(request.exportName)}, () => {`);
+    for (const [position, rendered] of request.cases.entries()) {
+      if (position > 0) lines.push('');
+      const startLine = lines.length + 1;
+      const kills = rendered.kills.map((site) => `${site.mutatorName} at ${site.file}:${String(site.start.line)}:${String(site.start.column)}`);
+      lines.push(`${indent}// bruise suggestion: kills ${kills.join(', ')}; expected value pins current behaviour`);
+      lines.push(`${indent}${style.testFn}(${q(rendered.name ?? testName(request, rendered, style))}, ${request.isAsync ? 'async ' : ''}() => {`);
+      lines.push(`${indent}${style.indent}${assertion(request, rendered)}${semi}`);
+      lines.push(`${indent}})${semi}`);
+      blocks.push({ startLine, endLine: lines.length });
+    }
+    if (style.describe) lines.push(`})${semi}`);
   }
-  body.pop();
-  if (style.describe) lines.push(`describe(${q(request.exportName)}, () => {`, ...body, `})${semi}`);
-  else lines.push(...body);
   lines.push('');
-  return lines.join('\n');
+  return { text: lines.join('\n'), blocks };
+}
+
+/** The text of a suggestion file for one function. */
+export function renderSuggestion(request: RenderRequest): string {
+  return renderFile([request]).text;
 }

@@ -44,6 +44,18 @@ function verdicts(results: readonly CallSiteResult[]): Record<string, string> {
   return Object.fromEntries(results.map((result) => [`${result.site.file} ${result.site.functionName}`, result.verdict]));
 }
 
+/** Why a site has no verdict, so that a failure names the cause and not only the verdict. */
+function inconclusive(results: readonly CallSiteResult[]): unknown[] {
+  return results
+    .filter((result) => result.verdict === 'inconclusive')
+    .map((result) => ({
+      site: result.site.functionName,
+      kind: result.kind,
+      reason: result.reason,
+      problems: result.tests.map((entry) => entry.problem),
+    }));
+}
+
 function workDirEntries(app: SampleApp): string[] {
   return fs.readdirSync(path.join(app.dir, '.bruise'));
 }
@@ -68,6 +80,7 @@ describe('fault run on the sample app', () => {
 
       expect(result.status).toBe('completed');
       expect(result.statusReason).toBeNull();
+      expect(inconclusive(result.results)).toEqual([]);
       expect(verdicts(held)).toEqual({
         'src/clients/inventory.ts checkStock': 'handled-timeout',
         'src/clients/ledger.ts postLedgerEntry': 'hang',

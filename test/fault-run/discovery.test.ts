@@ -5,16 +5,22 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as vitestNode from 'vitest/node';
 import type { ScopeMode } from '../../src/core/index.js';
 import { scopeDiff, type DiffScope } from '../../src/diff-scoper/index.js';
-import { discoverCallSites, type CallSite, type Discovery } from '../../src/fault-run/index.js';
+import { discoverCallSites, type DiscoveryRequest } from '../../src/fault-run/discover.js';
+import type { CallSite, Discovery } from '../../src/fault-run/index.js';
 import { addWrapperModule } from '../helpers/fault-fixtures.js';
 import { createSampleApp, history, type SampleApp } from '../helpers/sample-app.js';
 import type { TempRepo } from '../helpers/temp-repo.js';
 
 const TIMEOUT_MS = 60_000;
 
-async function discover(app: SampleApp, mode: ScopeMode): Promise<{ scope: DiffScope; discovery: Discovery }> {
+async function discover(
+  app: SampleApp,
+  mode: ScopeMode,
+  durationOf?: DiscoveryRequest['durationOf'],
+): Promise<{ scope: DiffScope; discovery: Discovery }> {
   const scope = await scopeDiff({ repoRoot: app.dir, mode });
   const discovery = await discoverCallSites({
+    ...(durationOf === undefined ? {} : { durationOf }),
     targetRoot: app.dir,
     configFile: path.join(app.dir, 'vitest.config.ts'),
     ranges: scope.ranges,
@@ -206,10 +212,15 @@ describe('call-site attribution', () => {
     app.write('src/ping.ts', PING_SOURCE);
     app.write('test/hooks.test.ts', HOOKS_TEST);
     app.write('test/concurrent.test.ts', CONCURRENT_TEST);
-    ({ discovery } = await discover(app, 'changed-lines'));
+    // Measured durations of these tests can swap places on a loaded machine, so the order is checked on given ones.
+    ({ discovery } = await discover(app, 'changed-lines', (test) => (test.name === 'pings late' ? 2 : 1)));
   }, TIMEOUT_MS);
 
   afterAll(() => app.cleanup());
+
+  it('orders the tests by the durations it is given', () => {
+    expect(siteAt(discovery, app, 'src/ping.ts', '/ping`')?.reachedBy.map((entry) => entry.durationMs)).toEqual([1, 2]);
+  });
 
   it('attributes a call only to passing tests whose body made it, cheapest first, even when tests overlap', () => {
     expect(reachingTests(siteAt(discovery, app, 'src/ping.ts', '/ping`'))).toEqual([

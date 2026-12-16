@@ -18,6 +18,8 @@ export interface DiscoveryRequest {
   readonly timeoutMs?: number;
   /** Receives what the target's own tests write to stdout and stderr; it is discarded without one. */
   readonly onTargetOutput?: (text: string) => void;
+  /** Replaces the measured duration of a test body, which the order of a site's tests follows. */
+  readonly durationOf?: (test: { readonly file: string; readonly name: string }, measuredMs: number) => number;
 }
 
 // A call inside a callback, such as a Promise executor, is named after the function around it.
@@ -155,16 +157,17 @@ export async function discoverCallSites(request: DiscoveryRequest): Promise<Disc
       const reachedBy: ReachingTest[] = [...builder.callsByTest.entries()]
         .flatMap(([id, calls]) => {
           const test = tests.get(id);
-          const durationMs = durations.get(id);
-          return test === undefined || durationMs === undefined
-            ? []
-            : [{ test: { id, file: test.file, name: test.name }, durationMs, calls, reachedFrom: [...(builder.callersByTest.get(id) ?? [])].sort() }];
+          const measured = durations.get(id);
+          if (test === undefined || measured === undefined) return [];
+          const durationMs = request.durationOf?.({ file: test.file, name: test.name }, measured) ?? measured;
+          return [{ test: { id, file: test.file, name: test.name }, durationMs, calls, reachedFrom: [...(builder.callersByTest.get(id) ?? [])].sort() }];
         })
         .sort(
           (a, b) =>
             a.durationMs - b.durationMs ||
             compareText(a.test.file, b.test.file) ||
-            compareText(a.test.name, b.test.name),
+            compareText(a.test.name, b.test.name) ||
+            compareText(a.test.id, b.test.id),
         );
       const { innermost } = builder;
       return {
