@@ -521,7 +521,15 @@ export async function runBruise(options: RunOptions): Promise<RunResult> {
   const spentMs = Math.round(budget.spentMs());
   const suggested =
     options.suggest === true
-      ? await suggestForSurvivors({ targetRoot, groups: findingGroups, intensity, seed, now, suggestTests: deps.suggestTests })
+      ? await suggestForSurvivors({
+          targetRoot,
+          groups: findingGroups,
+          intensity,
+          seed,
+          now,
+          suggestTests: deps.suggestTests,
+          ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
+        })
       : null;
   if (mutationTimings !== null || faultTimings !== null) {
     deps.recordTimings(targetRoot, {

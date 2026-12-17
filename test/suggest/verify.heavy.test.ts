@@ -46,7 +46,7 @@ describe('suggestions for survivors of the sample app', () => {
       groupId: 'boundary',
       status: 'verified',
       mutantIds: ['m1'],
-      testName: 'discountPercent returns 10 for 100',
+      testName: 'discountPercent returns 10 when orderTotal is 100',
       applyTo: 'test/discount.bruise.test.ts',
     });
     expect(result.files).toHaveLength(1);

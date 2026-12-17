@@ -54,6 +54,82 @@ describe('the style of the existing tests', () => {
   });
 });
 
+const MAJORITY = (name: string): Record<string, string> => ({
+  [`test/other/${name}-a.test.ts`]: 'import { a } from "../../src/other"\n\ntest("a", () => {\n    expect(a()).toBe(1)\n})\n',
+  [`test/other/${name}-b.test.ts`]: 'import { b } from "../../src/other"\n\ntest("b", () => {\n    expect(b()).toBe(2)\n})\n',
+});
+const NEAREST_TEST = "import { describe, expect, it } from 'vitest';\nimport { shipping } from '../src/pricing.js';\n\ndescribe('shipping', () => {\n  it('is free', () => {\n    expect(shipping(200)).toBe(0);\n  });\n});\n";
+const SOURCES = { 'src/other.ts': 'export const a = (): number => 1;\nexport const b = (): number => 2;\n' };
+
+describe('the style comes from the nearest test file', () => {
+  it('reads the test that imports the source, not what most tests do', () => {
+    const created = project({ ...SOURCES, ...MAJORITY('x'), 'test/pricing.test.ts': NEAREST_TEST });
+    const style = detectStyle(created.project.program, created.project.root, 'src/pricing.ts');
+    expect(style).toMatchObject({ testFn: 'it', describe: true, quote: "'", semicolons: true, indent: '  ', importExtension: '.js', globals: false, applyToDir: 'test' });
+  });
+
+  it('reads a test in the folder of the source when none imports it', () => {
+    const created = project({ ...SOURCES, ...MAJORITY('x'), 'src/pricing.test.ts': "import { describe, expect, it } from 'vitest';\n\ndescribe('x', () => {\n\tit('y', () => {\n\t\texpect(1).toBe(1);\n\t});\n});\n" });
+    const style = detectStyle(created.project.program, created.project.root, 'src/pricing.ts');
+    expect(style).toMatchObject({ testFn: 'it', describe: true, quote: "'", indent: '\t', globals: false, applyToDir: 'src' });
+  });
+
+  it('reads a test in the mirrored folder under a test root when none imports the source or sits beside it', () => {
+    const created = project({
+      ...SOURCES,
+      ...MAJORITY('x'),
+      'src/billing/pricing.ts': 'export const shipping = (total: number): number => (total >= 120 ? 0 : 5);\n',
+      'test/billing/tax.test.ts': "import { expect, it } from 'vitest';\n\nit('taxes', () => {\n  expect(1).toBe(1);\n});\n",
+    });
+    const style = detectStyle(created.project.program, created.project.root, 'src/billing/pricing.ts');
+    expect(style).toMatchObject({ testFn: 'it', describe: false, quote: "'", globals: false, applyToDir: 'test/billing' });
+  });
+
+  it('prefers the test named after the source among tests in the same place, then the first by path', () => {
+    const created = project({
+      ...SOURCES,
+      'test/a-first.test.ts': 'import { a } from "../src/other"\n\ntest("a", () => {\n    expect(a()).toBe(1)\n})\n',
+      'test/pricing.test.ts': "import { shipping } from '../src/pricing.js';\n\nit('is free', () => {\n  expect(shipping(200)).toBe(0);\n});\n",
+      'test/zz-last.test.ts': "import { shipping } from '../src/pricing.js';\n\ntest('is free', () => {\n  expect(shipping(200)).toBe(0);\n});\n",
+    });
+    expect(detectStyle(created.project.program, created.project.root, 'src/pricing.ts')).toMatchObject({ testFn: 'it', quote: "'" });
+  });
+
+  it('falls back to what most tests do when no test is near the source', () => {
+    const created = project({ ...SOURCES, ...MAJORITY('x') });
+    const style = detectStyle(created.project.program, created.project.root, 'src/pricing.ts');
+    expect(style).toMatchObject({ testFn: 'test', describe: false, quote: '"', semicolons: false, indent: '    ', globals: true, applyToDir: 'test/other' });
+  });
+
+  it('takes what the nearest file does not show from what most tests do', () => {
+    const created = project(
+      {
+        ...SOURCES,
+        'test/other/a.test.ts': "import { a } from '../../src/other.ts'\nimport { it } from 'vitest'\n\nit('a', () => {\n  a()\n})\n",
+        'test/other/b.test.ts': "import { b } from '../../src/other.ts'\nimport { it } from 'vitest'\n\nit('b', () => {\n  b()\n})\n",
+        'src/pricing.test.ts': "it('bare', () => {\n  expect(1).toBe(1);\n});\n",
+        'src/pricing.ts': 'export const shipping = (): number => 1;\n',
+      },
+      { compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler', strict: true, noEmit: true, types: [], allowImportingTsExtensions: true }, include: ['src', 'test'] },
+    );
+    expect(detectStyle(created.project.program, created.project.root, 'src/pricing.ts')).toMatchObject({
+      testFn: 'it',
+      describe: false,
+      globals: true,
+      applyToDir: 'src',
+      importExtension: '.ts',
+      semicolons: false,
+      quote: "'",
+    });
+  });
+
+  it('is the same style on every run', () => {
+    const created = project({ ...SOURCES, ...MAJORITY('x'), 'test/pricing.test.ts': NEAREST_TEST });
+    const once = detectStyle(created.project.program, created.project.root, 'src/pricing.ts');
+    expect(detectStyle(created.project.program, created.project.root, 'src/pricing.ts')).toEqual(once);
+  });
+});
+
 const STYLE: TestStyle = { testFn: 'it', describe: true, quote: "'", semicolons: true, indent: '  ', importExtension: '.js', globals: false, aliases: [], applyToDir: 'test' };
 const SITE: MutationSite = { file: 'src/pricing.ts', start: { line: 2, column: 10 }, end: { line: 2, column: 24 }, mutatorName: 'EqualityOperator', replacement: 'total > 120' };
 
@@ -87,12 +163,12 @@ describe('the suggestion file', () => {
         '',
         "describe('shipping', () => {",
         '  // bruise suggestion: kills EqualityOperator at src/pricing.ts:2:10; expected value pins current behaviour',
-        "  it('shipping returns 0 for 120', () => {",
+        "  it('shipping returns 0 when total is 120', () => {",
         '    expect(shipping(120)).toBe(0);',
         '  });',
         '',
         '  // bruise suggestion: kills EqualityOperator at src/pricing.ts:2:10; expected value pins current behaviour',
-        "  it('shipping returns 5 for 119', () => {",
+        "  it('shipping returns 5 when total is 119', () => {",
         '    expect(shipping(119)).toBe(5);',
         '  });',
         '});',
@@ -128,7 +204,7 @@ describe('the suggestion file', () => {
     expect(text).toContain('expect(await load("a")).toEqual({ id: "a", tags: ["x"] })');
     expect(text).toContain('await expect(load("")).rejects.toThrow("id is empty")');
     expect(text).toContain('expect(await load("b")).toEqual([1, 2])');
-    expect(text).toContain('test("load throws RangeError for \'\'", async () => {');
+    expect(text).toContain('test("load throws RangeError when id is \'\'", async () => {');
     expect(text).not.toContain('describe');
     expect(text.split('\n').filter((line) => line.endsWith(';'))).toEqual([]);
     expect(text.split('\n')[0]).toBe('import { expect, test } from "vitest"');
@@ -179,9 +255,35 @@ describe('values and names', () => {
     expect(renderValue({ 'a-b': 1, c: undefined as never }, { quote: "'" })).toBe("{ 'a-b': 1, c: undefined }");
   });
 
-  it('names a test by what the function returns for the inputs, shortening long ones', () => {
+  it('names a test by what the function returns and the parameters it was given, shortening long values', () => {
     const rendered: RenderedCase = { args: ['a'.repeat(60), 2], outcome: { kind: 'value', json: true }, kills: [SITE] };
-    expect(testName({ exportName: 'check', params: [] }, rendered, STYLE)).toBe(`check returns true for "${'a'.repeat(36)}... and 2`);
+    const params = [
+      { name: 'label', optional: false, domain: { kind: 'string' } },
+      { name: 'count', optional: false, domain: { kind: 'number' } },
+    ] as const;
+    expect(testName({ exportName: 'check', params }, rendered, STYLE)).toBe(`check returns true when label is "${'a'.repeat(36)}... and count is 2`);
+  });
+
+  it('names an input by its position when the parameter has no plain name, and a call without inputs as such', () => {
+    const params = [{ name: '{ a, b }', optional: false, domain: { kind: 'number' } }] as const;
+    expect(testName({ exportName: 'check', params }, { args: [1], outcome: { kind: 'value', json: 2 }, kills: [SITE] }, STYLE)).toBe('check returns 2 when argument 1 is 1');
+    expect(testName({ exportName: 'now', params: [] }, { args: [], outcome: { kind: 'value', json: 2 }, kills: [SITE] }, STYLE)).toBe('now returns 2 called with no arguments');
+  });
+
+  it('leaves out the trailing optional parameters the test does not pass', () => {
+    const params = [
+      { name: 'a', optional: false, domain: { kind: 'number' } },
+      { name: 'b', optional: true, domain: { kind: 'number' } },
+    ] as const;
+    expect(testName({ exportName: 'f', params }, { args: [1, undefined], outcome: { kind: 'value', json: 2 }, kills: [SITE] }, STYLE)).toBe('f returns 2 when a is 1');
+  });
+
+  it('names the sites of one mutator together on the one comment line', () => {
+    const at = (line: number, column: number, mutatorName = 'ArithmeticOperator'): MutationSite => ({ ...SITE, mutatorName, start: { line, column } });
+    const text = renderSuggestion(request({ cases: [{ args: [120], outcome: { kind: 'value', json: 0 }, kills: [at(13, 20), at(14, 23), at(14, 24), at(14, 24), at(27, 7, 'ConditionalExpression')] }] }));
+    expect(text).toContain(
+      '// bruise suggestion: kills ArithmeticOperator at src/pricing.ts:13:20, 14:23 and 14:24, ConditionalExpression at src/pricing.ts:27:7; expected value pins current behaviour',
+    );
   });
 });
 
@@ -200,6 +302,6 @@ describe('a suggestion for a real function', () => {
       params: result.fn.params,
       cases: [{ args: [120], outcome: { kind: 'value', json: 0 }, kills: [SITE] }],
     });
-    expect(text).toContain("it('shipping returns 0 for 120', () => {");
+    expect(text).toContain("it('shipping returns 0 when total is 120', () => {");
   });
 });

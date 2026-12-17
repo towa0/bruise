@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Intensity } from '../../src/core/index.js';
+import type { ProgressEvent } from '../../src/progress/events.js';
 import { freeApplyTo, guardImport, suggestTests, type SurvivorGroup } from '../../src/suggest/index.js';
 import type { TestStyle } from '../../src/suggest/style.js';
 import { createWorkspace } from '../../src/suggest/workspace.js';
@@ -36,12 +37,25 @@ describe('the group limit of each level', () => {
     [2, 3],
     [3, 10],
   ] as const)('at intensity %i tries %i groups and leaves the rest not attempted', async (intensity, limit) => {
-    const created = project({ 'src/a.ts': HIDDEN });
+    // The function is eligible and the copy's guard refuses it, so that no process is started and each group is tried.
+    const created = aliased((dir) => `${dir.split(path.sep).join('/')}/src`);
     const result = await suggest(created, groups(created, limit + 2), intensity);
     expect(result.suggestions.filter((entry) => entry.status === 'refused').map((entry) => entry.groupId)).toHaveLength(limit);
     expect(result.suggestions.filter((entry) => entry.status === 'not-attempted')).toMatchObject([
       { groupId: `group ${String(limit + 1)}`, reason: 'over the group limit of this level' },
       { groupId: `group ${String(limit + 2)}`, reason: 'over the group limit of this level' },
+    ]);
+  });
+
+  it('does not count a group it refuses at once, so that refused groups never take the place of one it can try', async () => {
+    const created = aliased((dir) => `${dir.split(path.sep).join('/')}/src`);
+    writeFiles(created.dir, { 'src/hidden.ts': HIDDEN });
+    const refused = Array.from({ length: 4 }, (_, index) => ({ groupId: `refused ${String(index)}`, mutants: [{ ...created.site('src/hidden.ts', 'n > 1'), id: `r${String(index)}` }] }));
+    const result = await suggest(created, [...refused, ...groups(created, 2)], 1);
+    expect(result.suggestions.map((entry) => [entry.groupId, entry.status, entry.reason])).toEqual([
+      ...refused.map((entry): [string, string, string] => [entry.groupId, 'refused', 'the function is not exported']),
+      ['group 2', 'not-attempted', 'over the group limit of this level'],
+      ['group 1', 'refused', 'module resolves outside the workspace copy'],
     ]);
   });
 });
@@ -71,7 +85,7 @@ describe('refusals of the pipeline', () => {
   });
 
   it('marks groups not attempted once the slice is spent, without trying them', async () => {
-    const created = project({ 'src/a.ts': HIDDEN });
+    const created = aliased(() => './src');
     let clock = 0;
     const result = await suggestTests({ repoRoot: created.dir, targetRoot: created.dir, groups: groups(created, 1), intensity: 1, now: () => (clock += 60_000) });
     expect(result.suggestions).toMatchObject([{ status: 'not-attempted', reason: 'budget' }]);
@@ -119,6 +133,35 @@ describe('the outside-the-copy guard for a path alias', () => {
     } finally {
       workspace.dispose();
     }
+  });
+});
+
+describe('progress of the suggestions', () => {
+  it('starts, reports each function once it is finished, and ends', async () => {
+    const created = aliased((dir) => `${dir.split(path.sep).join('/')}/src`);
+    const events: ProgressEvent[] = [];
+    const result = await suggestTests({ repoRoot: created.dir, targetRoot: created.dir, groups: groups(created, 1), intensity: 2, seed: 1, onProgress: (event) => events.push(event) });
+    expect(result.suggestions).toMatchObject([{ status: 'refused', reason: 'module resolves outside the workspace copy' }]);
+    expect(events.map((event) => event.type)).toEqual(['phase-start', 'function-suggested', 'phase-end']);
+    expect(events[0]).toMatchObject({ phase: 'suggestions', budgetMs: 120_000 });
+    expect(events[1]).toMatchObject({ file: 'src/a.ts', name: 'f', done: 1, total: 1 });
+    expect(events[2]).toMatchObject({ phase: 'suggestions', status: 'completed' });
+  });
+
+  it('says the budget ran out when a group is left not attempted', async () => {
+    const created = aliased(() => './src');
+    const events: ProgressEvent[] = [];
+    let clock = 0;
+    await suggestTests({ repoRoot: created.dir, targetRoot: created.dir, groups: groups(created, 1), intensity: 1, now: () => (clock += 60_000), onProgress: (event) => events.push(event) });
+    expect(events.at(-1)).toMatchObject({ type: 'phase-end', phase: 'suggestions', status: 'budget-exhausted' });
+  });
+
+  it('reports nothing when no group is tried', async () => {
+    const created = project({ 'src/a.ts': HIDDEN }, { tsconfig: false });
+    const events: ProgressEvent[] = [];
+    await suggestTests({ repoRoot: created.dir, targetRoot: created.dir, groups: [], intensity: 2, onProgress: (event) => events.push(event) });
+    await suggestTests({ repoRoot: created.dir, targetRoot: created.dir, groups: groups(created, 1), intensity: 2, onProgress: (event) => events.push(event) });
+    expect(events).toEqual([]);
   });
 });
 

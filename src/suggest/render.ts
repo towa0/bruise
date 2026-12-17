@@ -83,14 +83,46 @@ function describeValue(value: Arg, style: TestStyle): string {
   return text.length > 40 ? `${text.slice(0, 37)}...` : text;
 }
 
-/** The test's name: what the function does for these inputs, in terms of the values themselves. */
+const PLAIN_NAME = /^[A-Za-z_$][\w$]*$/;
+
+/** The inputs of a test name, each with the name of its parameter: "total is 120 and cap is 0". */
+function describeInputs(args: readonly Arg[], params: readonly ParamInfo[], style: TestStyle): string {
+  let last = args.length;
+  while (last > 0 && args[last - 1] === undefined && params[last - 1]?.optional === true) last -= 1;
+  if (last === 0) return 'called with no arguments';
+  return args
+    .slice(0, last)
+    .map((arg, index) => {
+      const name = params[index]?.name;
+      return `${name !== undefined && PLAIN_NAME.test(name) ? name : `argument ${String(index + 1)}`} is ${describeValue(arg, style)}`;
+    })
+    .join(' and ');
+}
+
+/** The test's name: what the function does, and for which inputs, in terms of the parameters and the values themselves. */
 export function testName(request: Pick<RenderRequest, 'exportName' | 'params'>, rendered: RenderedCase, style: TestStyle): string {
-  const inputs = rendered.args.length === 0 ? 'no arguments' : rendered.args.map((arg) => describeValue(arg, style)).join(' and ');
+  const inputs = describeInputs(rendered.args, request.params, style);
+  const when = inputs.startsWith('called') ? inputs : `when ${inputs}`;
   if (rendered.outcome.kind === 'throws') {
     const [, name] = /^throws ([^:]+):/.exec(rendered.outcome.text) ?? [];
-    return `${request.exportName} throws ${name ?? 'an error'} for ${inputs}`;
+    return `${request.exportName} throws ${name ?? 'an error'} ${when}`;
   }
-  return `${request.exportName} returns ${describeValue(rendered.outcome.json, style)} for ${inputs}`;
+  return `${request.exportName} returns ${describeValue(rendered.outcome.json, style)} ${when}`;
+}
+
+/** "ArithmeticOperator at src/a.ts:13:20 and 14:23": the sites of one mutator in one file are named together. */
+function describeKills(sites: readonly MutationSite[]): string {
+  const groups = new Map<string, { head: string; positions: string[] }>();
+  for (const site of sites) {
+    const key = `${site.mutatorName}\0${site.file}`;
+    const group = groups.get(key) ?? { head: `${site.mutatorName} at ${site.file}:`, positions: [] };
+    const position = `${String(site.start.line)}:${String(site.start.column)}`;
+    if (!group.positions.includes(position)) group.positions.push(position);
+    groups.set(key, group);
+  }
+  return [...groups.values()]
+    .map(({ head, positions }) => `${head}${positions.length === 1 ? (positions[0] ?? '') : `${positions.slice(0, -1).join(', ')} and ${positions.at(-1) ?? ''}`}`)
+    .join(', ');
 }
 
 function assertion(request: RenderRequest, rendered: RenderedCase): string {
@@ -165,8 +197,7 @@ export function renderFile(requests: readonly RenderRequest[]): RenderedFile {
     for (const [position, rendered] of request.cases.entries()) {
       if (position > 0) lines.push('');
       const startLine = lines.length + 1;
-      const kills = rendered.kills.map((site) => `${site.mutatorName} at ${site.file}:${String(site.start.line)}:${String(site.start.column)}`);
-      lines.push(`${indent}// bruise suggestion: kills ${kills.join(', ')}; expected value pins current behaviour`);
+      lines.push(`${indent}// bruise suggestion: kills ${describeKills(rendered.kills)}; expected value pins current behaviour`);
       lines.push(`${indent}${style.testFn}(${q(rendered.name ?? testName(request, rendered, style))}, ${request.isAsync ? 'async ' : ''}() => {`);
       lines.push(`${indent}${style.indent}${assertion(request, rendered)}${semi}`);
       lines.push(`${indent}})${semi}`);

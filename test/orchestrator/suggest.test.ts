@@ -106,6 +106,31 @@ describe('a run with --suggest', () => {
     expect(suggested.findings).toEqual(plain.findings);
   });
 
+  it('hands the run\'s progress listener to the engine, and not to one that is not asked for', async () => {
+    const onProgress = (): void => undefined;
+    const requests: SuggestRequest[] = [];
+    const run = (listener: boolean) =>
+      runBruise({
+        cwd: changedRepo().dir,
+        level: 'poke',
+        suggest: true,
+        ...(listener ? { onProgress } : {}),
+        deps: {
+          loadVitest,
+          runMutation: () => Promise.resolve(mutationResult({ mutants: [SURVIVOR] })),
+          runFaults: () => Promise.resolve(faultRun()),
+          suggestTests: (request) => {
+            requests.push(request);
+            return Promise.resolve(verified(request));
+          },
+        },
+      });
+    await run(true);
+    await run(false);
+    expect(requests[0]?.onProgress).toBe(onProgress);
+    expect(requests[1]).not.toHaveProperty('onProgress');
+  });
+
   it('turns an engine that fails into a reason and leaves the run as it was', async () => {
     const result = await fake(() => {
       throw new Error('no space left');

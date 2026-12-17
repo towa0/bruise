@@ -49,6 +49,8 @@ export interface VerifyRequest {
   readonly functions: Iterable<VerifyFunction> | AsyncIterable<VerifyFunction>;
   readonly budget: Budget;
   readonly vitestConfigFile?: string;
+  /** Hears of each function once it is proven or given up on. */
+  readonly onFunction?: (fn: TargetFunction) => void;
   /** Replaces the processes verification starts. */
   readonly tools?: Partial<VerifyTools>;
 }
@@ -107,6 +109,14 @@ class Broken extends Error {
 }
 
 const CANDIDATE_NAME = 'bruise candidate ';
+
+/**
+ * Stryker names a test with the describe blocks around it, joined by " > " or, with Vitest 4, by a space; the
+ * suggestion names its own tests without them.
+ */
+function killedByTest(killedBy: readonly string[], name: string): boolean {
+  return killedBy.some((killer) => killer === name || killer.endsWith(` ${name}`));
+}
 
 function mutantKey(site: MutationSite | SpanMutant): string {
   return JSON.stringify([site.file, site.start.line, site.start.column, site.end.line, site.end.column, site.mutatorName, site.replacement]);
@@ -336,7 +346,7 @@ export async function verifyFile(request: VerifyRequest): Promise<VerifyResult> 
       const mutants = selection.groups.flatMap((group) => group.mutants.map((member) => member.mutant));
       const again = await mutate(tools, budget, mutants, testFile);
       for (const group of selection.groups) {
-        const survived = group.mutants.find((member) => !(again.get(mutantKey(member.mutant))?.killedBy.includes(group.entry.testName) ?? false));
+        const survived = group.mutants.find((member) => !killedByTest(again.get(mutantKey(member.mutant))?.killedBy ?? [], group.entry.testName));
         if (survived !== undefined) failures.set(group.entry.id, { reason: 'flaky', detail: 'the test did not kill the mutant a second time' });
       }
     }
@@ -398,7 +408,7 @@ export async function verifyFile(request: VerifyRequest): Promise<VerifyResult> 
     for (const [key, result] of mutated) results.set(key, result);
     for (const entry of usable) {
       const name = `${CANDIDATE_NAME}${String(entry.id)}`;
-      matrix.set(entry.id, new Set([...mutated].filter(([, mutant]) => mutant.killedBy.includes(name)).map(([key]) => key)));
+      matrix.set(entry.id, new Set([...mutated].filter(([, mutant]) => killedByTest(mutant.killedBy, name)).map(([key]) => key)));
     }
 
     // Confirm the chosen bytes; drop what fails, render again and confirm once more.
@@ -423,17 +433,20 @@ export async function verifyFile(request: VerifyRequest): Promise<VerifyResult> 
       const own = casesOf(batch, request.style, cases.length, names);
       all.push(...members);
       cases.push(...own);
-      if (outOfBudget) continue;
-      try {
-        await prove(members, own);
-      } catch (error) {
-        if (error instanceof OutOfBudget) {
-          outOfBudget = true;
-          continue;
+      if (!outOfBudget) {
+        try {
+          await prove(members, own);
+          finished.add(batch.fn);
+        } catch (error) {
+          if (error instanceof OutOfBudget) {
+            outOfBudget = true;
+          } else {
+            broken.set(batch.fn, error instanceof Broken ? error.failure : { reason: 'runtime-error', detail: error instanceof Error ? error.message : String(error) });
+            finished.add(batch.fn);
+          }
         }
-        broken.set(batch.fn, error instanceof Broken ? error.failure : { reason: 'runtime-error', detail: error instanceof Error ? error.message : String(error) });
       }
-      finished.add(batch.fn);
+      request.onFunction?.(batch.fn);
     }
   } finally {
     fs.rmSync(testFile, { force: true });

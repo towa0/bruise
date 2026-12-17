@@ -28,6 +28,10 @@ const SOURCE = [
   '  return weight > 0.5 ? 1 : 0;',
   '}',
   '',
+  'export function worthWaiting(saving: number, waitHours: number): boolean {',
+  '  return saving / waitHours >= 0.2;',
+  '}',
+  '',
   'export function label(name: string, tags: string[], size?: number): string {',
   "  return name === 'x' && tags.length > 2 ? 'many' : 'few';",
   '}',
@@ -36,9 +40,10 @@ const SOURCE = [
 
 const TESTS = [
   "import { expect, it } from 'vitest';",
-  "import { band, refundable, shipping } from '../src/pricing.js';",
+  "import { band, refundable, shipping, worthWaiting } from '../src/pricing.js';",
   '',
   "it('prices', () => {",
+  '  expect(worthWaiting(3, 2)).toBe(true);',
   '  expect(shipping(50)).toBe(5);',
   '  expect(shipping(250)).toBe(0);',
   "  expect(band(10, true)).toBe('slow');",
@@ -110,6 +115,15 @@ describe('boundary values from the mutated expression', () => {
     const found = boundaries.generate({ ...context, known: existingCalls.generate(context) });
     expect(argsOf(found)).toEqual(expect.arrayContaining([[{ amount: 100, refunded: 30 }, 69], [{ amount: 100, refunded: 30 }, 70], [{ amount: 100, refunded: 30 }, 71]]));
     expect(found.every(({ rank }) => rank === 2)).toBe(true);
+  });
+
+  it('solves for the value that lands the expression exactly on its constant, given the other existing arguments', () => {
+    const context = contextFor('saving / waitHours >= 0.2');
+    const found = boundaries.generate({ ...context, known: existingCalls.generate(context) });
+    expect(found.filter(({ rank }) => rank === 1.5).map(({ args }) => args)).toEqual(expect.arrayContaining([[0.4, 2], [10, 2], [3, 0.6], [3, 15]]));
+    const list = generateCandidates(context);
+    expect(list.map(({ args }) => args)).toEqual(expect.arrayContaining([[0.4, 2]]));
+    expect(list.findIndex(({ rank }) => rank === 1.5)).toBeLessThan(list.findIndex(({ rank }) => rank === 2));
   });
 
   it('puts a string constant, and strings either side of it, where the expression reads it', () => {

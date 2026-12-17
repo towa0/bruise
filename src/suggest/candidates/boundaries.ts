@@ -123,6 +123,31 @@ function constantsAndLinks(mutated: ts.Node, context: CandidateContext): { const
   return { constants: [...new Set(constants)], links };
 }
 
+/** After the boundaries traced to a parameter, before the others. */
+const DERIVED_RANK = 1.5;
+
+const ARITHMETIC = new Set([ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.SlashToken]);
+
+function arithmeticIn(node: ts.Node | null): Set<ts.SyntaxKind> {
+  const found = new Set<ts.SyntaxKind>();
+  const visit = (current: ts.Node): void => {
+    if (ts.isBinaryExpression(current) && ARITHMETIC.has(current.operatorToken.kind)) found.add(current.operatorToken.kind);
+    ts.forEachChild(current, visit);
+  };
+  if (node !== null) visit(node);
+  return found;
+}
+
+/** The values of one operand that make `operand op other` equal the constant, for each arithmetic operator in the expression. */
+function solutions(operators: ReadonlySet<ts.SyntaxKind>, constant: number, other: number): number[] {
+  const values: number[] = [];
+  if (operators.has(ts.SyntaxKind.SlashToken)) values.push(constant * other, ...(constant === 0 ? [] : [other / constant]));
+  if (operators.has(ts.SyntaxKind.AsteriskToken) && other !== 0) values.push(constant / other);
+  if (operators.has(ts.SyntaxKind.MinusToken)) values.push(constant + other, other - constant);
+  if (operators.has(ts.SyntaxKind.PlusToken)) values.push(constant - other);
+  return values.filter(Number.isFinite);
+}
+
 function candidate(args: readonly Arg[], rank: number): Candidate {
   return { args, source: 'boundary', rank };
 }
@@ -138,6 +163,7 @@ export const boundaries: CandidateGenerator = {
     const bases: (readonly Arg[])[] = [...context.known.filter(({ source: origin }) => origin === 'existing-call').map(({ args }) => args), ...(plain === null ? [] : [plain])];
     const { constants, links } = mutated === null ? { constants: [], links: [] } : constantsAndLinks(mutated, context);
     const found: Candidate[] = [];
+    const operators = arithmeticIn(mutated);
 
     for (const base of bases) {
       for (const link of links) {
@@ -156,6 +182,17 @@ export const boundaries: CandidateGenerator = {
           targets.add(second.value - first.value);
           targets.add(first.value + second.value);
         }
+      }
+      // Where a parameter must sit for an expression such as a / b >= c to land exactly on c, given the other arguments.
+      for (const leaf of leaves) {
+        const exact = new Set<number>();
+        for (const constant of constants) {
+          for (const other of leaves) {
+            if (other === leaf) continue;
+            for (const value of solutions(operators, constant, other.value)) exact.add(Number(value.toPrecision(12)));
+          }
+        }
+        for (const value of [...exact].sort((a, b) => a - b)) found.push(candidate(withValue(base, leaf.path, value), DERIVED_RANK));
       }
       for (const leaf of leaves) {
         for (const target of [...targets].sort((a, b) => a - b)) {

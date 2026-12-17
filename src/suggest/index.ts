@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
-import { startBudget, toPosix, type Budget, type Intensity } from '../core/index.js';
+import { realNow, startBudget, toPosix, type Budget, type Intensity } from '../core/index.js';
+import type { ProgressListener } from '../progress/events.js';
 import { SUGGEST_LIMITS } from './budget.js';
 import { candidateKey, generateCandidates } from './candidates/index.js';
 import { checkEligibility, checkVitestProjects, loadProject, type Project } from './eligibility.js';
@@ -70,6 +71,8 @@ export interface SuggestRequest {
   readonly vitestConfigFile?: string;
   /** Replaces the clock the slice is measured with. */
   readonly now?: () => number;
+  /** Hears when the suggestions start, after each function, and when they end. */
+  readonly onProgress?: ProgressListener;
 }
 
 export interface SuggestResult {
@@ -79,9 +82,33 @@ export interface SuggestResult {
   readonly spentMs: number;
 }
 
+interface FunctionWork {
+  readonly fn: TargetFunction;
+  readonly mutants: VerifyMutant[];
+}
+
 interface FileWork {
   readonly file: string;
   readonly members: readonly VerifyMutant[];
+  /** Survivors that are refused before anything runs. */
+  readonly refused: readonly Suggestion[];
+  readonly functions: ReadonlyMap<string, FunctionWork>;
+}
+
+function classify(check: (member: VerifyMutant) => ReturnType<typeof checkEligibility>, file: string, members: readonly VerifyMutant[]): FileWork {
+  const refused: Suggestion[] = [];
+  const functions = new Map<string, FunctionWork>();
+  for (const member of members) {
+    const eligible = check(member);
+    if ('refused' in eligible) {
+      refused.push(unverified(member, 'refused', REFUSALS[eligible.refused], eligible.detail));
+      continue;
+    }
+    const entry = functions.get(eligible.fn.name) ?? { fn: eligible.fn, mutants: [] };
+    entry.mutants.push(member);
+    functions.set(eligible.fn.name, entry);
+  }
+  return { file, members, refused, functions };
 }
 
 function unverified(member: VerifyMutant, status: SuggestionStatus, reason: string, detail: string | null): Suggestion {
@@ -135,26 +162,18 @@ interface Run {
   readonly budget: Budget;
   /** applyTo paths already given to a suggestion file of this run. */
   readonly taken: Set<string>;
+  /** Marks a function as finished, for the progress line. */
+  readonly finished: (file: string, fn: TargetFunction) => void;
 }
 
 async function suggestForFile(run: Run, work: FileWork): Promise<{ suggestions: Suggestion[]; file: SuggestionFile | null }> {
   const { request, project, workspace, budget } = run;
-  const suggestions: Suggestion[] = [];
+  const suggestions: Suggestion[] = [...work.refused];
   const refuse = (members: readonly VerifyMutant[], reason: RefusalReason, detail: string | null): void => {
     for (const member of members) suggestions.push(unverified(member, 'refused', REFUSALS[reason], detail));
   };
 
-  const byFunction = new Map<string, { fn: TargetFunction; mutants: VerifyMutant[] }>();
-  for (const member of work.members) {
-    const eligible = checkEligibility(project, member.mutant);
-    if ('refused' in eligible) {
-      refuse([member], eligible.refused, eligible.detail);
-      continue;
-    }
-    const entry = byFunction.get(eligible.fn.name) ?? { fn: eligible.fn, mutants: [] };
-    entry.mutants.push(member);
-    byFunction.set(eligible.fn.name, entry);
-  }
+  const byFunction = work.functions;
   if (byFunction.size === 0) return { suggestions, file: null };
 
   const style = detectStyle(project.program, project.root, work.file);
@@ -163,6 +182,7 @@ async function suggestForFile(run: Run, work: FileWork): Promise<{ suggestions: 
   const outside = guardImport(workspace, style, applyTo, work.file);
   if (outside !== null) {
     refuse(eligibleMembers, outside.reason, outside.detail);
+    for (const { fn } of byFunction.values()) run.finished(work.file, fn);
     return { suggestions, file: null };
   }
 
@@ -171,6 +191,7 @@ async function suggestForFile(run: Run, work: FileWork): Promise<{ suggestions: 
     for (const { fn, mutants } of byFunction.values()) {
       if (budget.exhausted()) {
         for (const member of mutants) suggestions.push(unverified(member, 'not-attempted', 'budget', null));
+        run.finished(work.file, fn);
         continue;
       }
       const unique = new Map<string, Candidate>();
@@ -185,10 +206,12 @@ async function suggestForFile(run: Run, work: FileWork): Promise<{ suggestions: 
         const probed = await probeFunction({ workspace, fn, style, applyTo, candidates, timeoutMs: budget.remainingMs() });
         if ('refused' in probed) {
           refuse(mutants, probed.refused.refused, probed.refused.detail);
+          run.finished(work.file, fn);
           continue;
         }
         if ('refused' in probed.judged) {
           refuse(mutants, probed.judged.refused, fn.name);
+          run.finished(work.file, fn);
           continue;
         }
         const cases = probed.judged.usable.flatMap(({ candidate, outcome }): VerifyFunction['cases'][number][] => {
@@ -206,6 +229,7 @@ async function suggestForFile(run: Run, work: FileWork): Promise<{ suggestions: 
               : unverified(member, 'rejected', REJECTIONS['runtime-error'], error instanceof Error ? error.message : String(error)),
           );
         }
+        run.finished(work.file, fn);
       }
     }
   }
@@ -217,6 +241,7 @@ async function suggestForFile(run: Run, work: FileWork): Promise<{ suggestions: 
     sourceFile: work.file,
     functions: probedFunctions(),
     budget,
+    onFunction: (fn) => run.finished(work.file, fn),
     ...(request.vitestConfigFile === undefined ? {} : { vitestConfigFile: request.vitestConfigFile }),
   });
   for (const test of result.verified) {
@@ -243,41 +268,78 @@ export async function suggestTests(request: SuggestRequest): Promise<SuggestResu
   const result = (): SuggestResult => ({ suggestions: merge(suggestions), files, budgetMs: limits.budgetMs, spentMs: Math.round(budget.spentMs()) });
   const members = (groups: readonly SurvivorGroup[]): VerifyMutant[] => groups.flatMap(({ groupId, mutants }) => mutants.map((mutant) => ({ groupId, mutant })));
 
-  const tried = members(request.groups.slice(0, limits.maxGroups));
-  for (const member of members(request.groups.slice(limits.maxGroups))) suggestions.push(unverified(member, 'not-attempted', 'over the group limit of this level', null));
-  if (tried.length === 0) return result();
+  if (request.groups.length === 0) return result();
 
   const loaded = loadProject(request.targetRoot);
   const refusal = 'refused' in loaded ? loaded : checkVitestProjects(request.targetRoot);
   if (refusal !== null || 'refused' in loaded) {
-    for (const member of tried) {
+    for (const member of members(request.groups)) {
       if (refusal !== null) suggestions.push(unverified(member, 'refused', REFUSALS[refusal.refused], refusal.detail));
     }
     return result();
   }
 
-  const work = new Map<string, VerifyMutant[]>();
-  for (const member of tried) work.set(member.mutant.file, [...(work.get(member.mutant.file) ?? []), member]);
+  // The group limit counts the groups bruise can try; a group it refuses at once costs no time and no place.
+  const verdicts = new Map<string, ReturnType<typeof checkEligibility>>();
+  const eligibility = (member: VerifyMutant): ReturnType<typeof checkEligibility> => {
+    const known = verdicts.get(member.mutant.id) ?? checkEligibility(loaded, member.mutant);
+    verdicts.set(member.mutant.id, known);
+    return known;
+  };
+  const tried: VerifyMutant[] = [];
+  let triedGroups = 0;
+  for (const group of request.groups) {
+    const own = members([group]);
+    if (own.every((member) => 'refused' in eligibility(member))) {
+      for (const member of own) {
+        const verdict = eligibility(member);
+        if ('refused' in verdict) suggestions.push(unverified(member, 'refused', REFUSALS[verdict.refused], verdict.detail));
+      }
+    } else if (triedGroups < limits.maxGroups) {
+      triedGroups += 1;
+      tried.push(...own);
+    } else {
+      for (const member of own) suggestions.push(unverified(member, 'not-attempted', 'over the group limit of this level', null));
+    }
+  }
+  if (tried.length === 0) return result();
 
+  const grouped = new Map<string, VerifyMutant[]>();
+  for (const member of tried) grouped.set(member.mutant.file, [...(grouped.get(member.mutant.file) ?? []), member]);
+  const work = [...grouped].map(([file, fileMembers]) => classify(eligibility, file, fileMembers));
+  const total = work.reduce((sum, entry) => sum + entry.functions.size, 0);
+
+  const clock = request.now ?? realNow;
+  const finishedFunctions = new Set<string>();
+  const finished = (file: string, fn: TargetFunction): void => {
+    const key = `${file}\0${fn.name}`;
+    if (finishedFunctions.has(key)) return;
+    finishedFunctions.add(key);
+    request.onProgress?.({ type: 'function-suggested', file, name: fn.name, done: finishedFunctions.size, total, at: clock() });
+  };
+
+  request.onProgress?.({ type: 'phase-start', phase: 'suggestions', budgetMs: limits.budgetMs, at: clock() });
   const workspace = createWorkspace({ repoRoot: request.repoRoot, targetRoot: request.targetRoot });
   const taken = new Set<string>();
   try {
-    for (const [file, fileMembers] of work) {
+    for (const entry of work) {
       if (budget.exhausted()) {
-        for (const member of fileMembers) suggestions.push(unverified(member, 'not-attempted', 'budget', null));
+        for (const member of entry.members) suggestions.push(unverified(member, 'not-attempted', 'budget', null));
         continue;
       }
       try {
-        const done = await suggestForFile({ request, project: loaded, workspace, budget, taken }, { file, members: fileMembers });
+        const done = await suggestForFile({ request, project: loaded, workspace, budget, taken, finished }, entry);
         suggestions.push(...done.suggestions);
         if (done.file !== null) files.push(done.file);
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
-        for (const member of fileMembers) suggestions.push(unverified(member, 'rejected', REJECTIONS['runtime-error'], detail));
+        for (const member of entry.members) suggestions.push(unverified(member, 'rejected', REJECTIONS['runtime-error'], detail));
       }
     }
   } finally {
     workspace.dispose();
+    const ranOut = suggestions.some((entry) => entry.status === 'not-attempted' && entry.reason === 'budget');
+    request.onProgress?.({ type: 'phase-end', phase: 'suggestions', status: ranOut ? 'budget-exhausted' : 'completed', spentMs: Math.round(budget.spentMs()), at: clock() });
   }
   return result();
 }

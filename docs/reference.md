@@ -237,7 +237,7 @@ With `--suggest`, bruise proposes a Vitest test for surviving mutants and runs i
 
 **bruise runs your exported functions with inputs it generates.** It does so in a copy of the repository in the OS temp directory, with `fetch` and sockets blocked while it looks for inputs. The block and the refusals below are not a sandbox: do not use `--suggest` on code you would not run.
 
-Each level adds a slice of time on top of its budget, and tries at most so many groups of survivors, most severe first:
+Each level adds a slice of time on top of its budget, and tries at most so many groups of survivors, most severe first. A group bruise refuses at once, for a reason listed below, costs no time and does not count toward the number:
 
 | Level | Groups | Extra time |
 | --- | --- | --- |
@@ -248,6 +248,10 @@ Each level adds a slice of time on top of its budget, and tries at most so many 
 Suggestions are not a phase: they never change the status or the exit code. What the slice does not reach is reported as `not-attempted`; a test whose proof had finished stays verified.
 
 Verified tests are written to `.bruise/suggestions/<source path>.bruise.suggestion.ts`, one file per source file, replaced on every run with `--suggest`. They are not named `.test.ts`, so your test run does not pick them up where they are. To apply one, copy it to the path the report gives after "copy to", which is next to your existing tests and ends in `.bruise.test.ts`; the imports are written for that path.
+
+The test is written in the style of the existing test file nearest to the source file: one that imports it, else one in its folder, else one in the matching folder under a test root (`src/billing/tax.ts` and `test/billing/`). That file gives `it` or `test`, `describe` or not, quotes, semicolons, indentation, the import extension, path aliases and whether Vitest's globals are used, and the suggestion is written beside it. What that file does not show, and the whole style when no test is near, comes from what most of your tests do.
+
+While the suggestions are made, the live progress line on stderr shows a "Suggestions" header with the extra time and a count of functions finished out of the functions to try. A run that is not on a terminal prints nothing extra.
 
 A survivor gets a suggestion only when it is in an exported function whose parameters bruise can build: numbers, strings, booleans, `null` and `undefined`, unions of literals, enums, and arrays and plain objects of those, sync or async. Everything else is listed under "Not suggested" with its reason:
 

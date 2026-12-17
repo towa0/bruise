@@ -1,9 +1,8 @@
-import type { PhaseName } from '../orchestrator/types.js';
 import { PLAIN, type Theme } from '../terminal/theme.js';
-import type { ProgressEvent } from './events.js';
+import type { ProgressEvent, ProgressPhase } from './events.js';
 
 export interface ProgressState {
-  readonly phase: PhaseName | null;
+  readonly phase: ProgressPhase | null;
   readonly startedAt: number;
   readonly budgetMs: number;
   readonly done: number;
@@ -21,6 +20,8 @@ export function applyEvent(state: ProgressState, event: ProgressEvent): Progress
       return { ...state, done: event.tested, total: event.total, current: event.file };
     case 'site-faulted':
       return { ...state, done: event.done, total: event.total, current: `${event.file}:${event.line} (${event.kind})` };
+    case 'function-suggested':
+      return { ...state, done: event.done, total: event.total, current: `${event.file} ${event.name}` };
     case 'phase-end':
       return { ...INITIAL_STATE };
   }
@@ -28,7 +29,8 @@ export function applyEvent(state: ProgressState, event: ProgressEvent): Progress
 
 const SPINNER = ['|', '/', '-', '\\'];
 const SPINNER_STEP_MS = 100;
-const PHASE_TITLES: Readonly<Record<PhaseName, string>> = { mutation: 'Mutation phase', faults: 'Fault phase' };
+const PHASE_TITLES: Readonly<Record<ProgressPhase, string>> = { mutation: 'Mutation phase', faults: 'Fault phase', suggestions: 'Suggestions' };
+const UNITS: Readonly<Record<ProgressPhase, string>> = { mutation: 'mutants', faults: 'runs', suggestions: 'functions' };
 
 function seconds(ms: number): string {
   return `${(Math.max(0, ms) / 1000).toFixed(1)} s`;
@@ -47,6 +49,7 @@ export function phaseFooter(event: Extract<ProgressEvent, { type: 'phase-end' }>
 
 function waitingLabel(state: ProgressState): string {
   if (state.phase === 'mutation') return 'starting Stryker and its dry run';
+  if (state.phase === 'suggestions') return 'copying the project and probing';
   return 'discovering call sites';
 }
 
@@ -74,7 +77,7 @@ export function renderStatus(state: ProgressState, frame: Frame, theme: Theme = 
   const max = Math.max(1, frame.columns - 1);
   const spinner = SPINNER[Math.floor(Math.max(0, frame.now - state.startedAt) / SPINNER_STEP_MS) % SPINNER.length] ?? '|';
   const spin = theme.spinner(spinner);
-  const unit = state.phase === 'mutation' ? 'mutants' : 'runs';
+  const unit = UNITS[state.phase];
   const time = `${seconds(frame.now - state.startedAt)} / ${seconds(state.budgetMs)}`;
   const counted = state.done > 0 || state.total !== null;
   const count = counted ? `${state.done}/${state.total ?? '?'} ${unit}` : waitingLabel(state);

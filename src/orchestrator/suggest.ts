@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { git, type Intensity } from '../core/index.js';
+import type { ProgressListener } from '../progress/events.js';
 import { SUGGEST_LIMITS } from '../suggest/budget.js';
 import type { SuggestRequest, SuggestResult, Suggestion, SurvivorGroup } from '../suggest/index.js';
 import { writeSuggestions } from '../suggest/write.js';
@@ -13,6 +14,7 @@ export interface SuggestionRequest {
   readonly intensity: Intensity;
   readonly seed: number;
   readonly now: () => number;
+  readonly onProgress?: ProgressListener;
   readonly suggestTests: (request: SuggestRequest) => Promise<SuggestResult>;
 }
 
@@ -75,6 +77,7 @@ export async function suggestForSurvivors(request: SuggestionRequest): Promise<S
       intensity: request.intensity,
       seed: request.seed,
       now: request.now,
+      ...(request.onProgress === undefined ? {} : { onProgress: request.onProgress }),
     });
     const written = writeSuggestions(request.targetRoot, result.files);
     const pathOf = new Map(written.map((file) => [file.applyTo, file.path]));

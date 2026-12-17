@@ -31,6 +31,8 @@ interface Behaviour {
   readonly kills: Readonly<Record<string, readonly number[]>>;
   /** The status Stryker gives a mutant no test kills. */
   readonly unkilled?: MutantStatus;
+  /** What joins the describe title to the test name in the names Stryker gives: " > " with Vitest 5, a space with Vitest 4. */
+  readonly separator?: string;
   /** Whether the test of an input passes in the nth plain run, counted from 1. */
   passes?(input: number, run: number): boolean;
   typeError?(input: number): boolean;
@@ -39,7 +41,7 @@ interface Behaviour {
 function inputOf(name: string): number {
   const candidate = /^bruise candidate (\d+)$/.exec(name);
   if (candidate !== null) return [1, 2, 3][Number(candidate[1])] as number;
-  return Number(/ for (-?\d+)/.exec(name)?.[1]);
+  return Number(/ is (-?\d+)/.exec(name)?.[1]);
 }
 
 function request(behaviour: Behaviour, overrides: Partial<VerifyRequest> = {}): VerifyRequest {
@@ -57,7 +59,10 @@ function request(behaviour: Behaviour, overrides: Partial<VerifyRequest> = {}): 
     },
     runSpans(sites) {
       const results = sites.map((site): SpanMutant => {
-        const killedBy = names().filter((name) => behaviour.kills[site.replacement]?.includes(inputOf(name)));
+        // Stryker names a test with the describe blocks around it.
+        const killedBy = names()
+          .filter((name) => behaviour.kills[site.replacement]?.includes(inputOf(name)))
+          .map((name) => (STYLE.describe ? `${FN.name}${behaviour.separator ?? ' > '}${name}` : name));
         return { ...site, status: killedBy.length > 0 ? 'Killed' : (behaviour.unkilled ?? 'Survived'), killedBy };
       });
       return Promise.resolve({ outcome: 'completed' as const, error: null, mutants: results });
@@ -85,10 +90,17 @@ function request(behaviour: Behaviour, overrides: Partial<VerifyRequest> = {}): 
 describe('verification of one source file', () => {
   it('keeps the fewest tests that kill the most mutants and proves the bytes it returns', async () => {
     const result = await verifyFile(request({ kills: { m1: [1, 2], m2: [2, 3] } }));
-    expect(result.verified).toEqual([{ groupId: 'g1', testName: 'f returns 4 for 2', mutantIds: ['m1', 'm2'] }]);
+    expect(result.verified).toEqual([{ groupId: 'g1', testName: 'f returns 4 when n is 2', mutantIds: ['m1', 'm2'] }]);
     expect(result.unproven).toEqual([]);
     expect(result.text).toContain('expect(f(2)).toBe(4);');
     expect(result.text).not.toContain('bruise candidate');
+  });
+
+  it('finds the tests that killed a mutant whether Stryker joins the describe title with " > " or with a space', async () => {
+    for (const separator of [' > ', ' ']) {
+      const result = await verifyFile(request({ kills: { m1: [1, 2], m2: [2, 3] }, separator }));
+      expect(result.verified).toEqual([{ groupId: 'g1', testName: 'f returns 4 when n is 2', mutantIds: ['m1', 'm2'] }]);
+    }
   });
 
   it('rejects a mutant no candidate tells apart, and verifies the other one', async () => {
@@ -116,7 +128,7 @@ describe('verification of one source file', () => {
   it('calls a test that passes once and fails once flaky, and takes another candidate', async () => {
     // Run 1 is the candidate file; runs 2 and 3 confirm the chosen bytes.
     const result = await verifyFile(request({ kills: { m1: [1, 2], m2: [1, 2] }, passes: (input, run) => !(input === 1 && run === 3) }));
-    expect(result.verified).toEqual([{ groupId: 'g1', testName: 'f returns 4 for 2', mutantIds: ['m1', 'm2'] }]);
+    expect(result.verified).toEqual([{ groupId: 'g1', testName: 'f returns 4 when n is 2', mutantIds: ['m1', 'm2'] }]);
     expect(result.text).not.toContain('f(1)');
   });
 
@@ -177,7 +189,7 @@ describe('a budget that runs out in the middle of a file', () => {
   // One function takes two candidate runs, two confirming runs and one confirming mutation: 5 steps.
   it('keeps what was confirmed and leaves only the unfinished function not attempted', async () => {
     const result = await verifyFile(twoFunctions(BOTH, 8 * STEP_MS));
-    expect(result.verified).toEqual([{ groupId: 'g1', testName: 'f returns 2 for 1', mutantIds: ['m1'] }]);
+    expect(result.verified).toEqual([{ groupId: 'g1', testName: 'f returns 2 when n is 1', mutantIds: ['m1'] }]);
     expect(result.unproven).toMatchObject([{ groupId: 'g2', status: 'not-attempted', reason: 'budget', mutantIds: ['m2'] }]);
     expect(result.text).toContain('expect(f(1)).toBe(2);');
     expect(result.text).not.toContain('g(2)');
@@ -237,7 +249,7 @@ describe('a test that does not type-check, with the real type check', () => {
 
   it('takes another candidate that does type-check', async () => {
     const result = await verify(['two', 2]);
-    expect(result.verified.map((test) => test.testName)).toEqual(['f returns 4 for 2']);
+    expect(result.verified.map((test) => test.testName)).toEqual(['f returns 4 when n is 2']);
     expect(result.text).not.toContain('two');
   });
 });

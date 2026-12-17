@@ -1,9 +1,12 @@
 import type { FaultKind } from '../core/index.js';
 import type { PhaseName, PhaseStatus } from '../orchestrator/types.js';
 
+/** What the status line can follow: the two phases, and the suggestions, which are not a phase of the run. */
+export type ProgressPhase = PhaseName | 'suggestions';
+
 /** What a run reports while it runs, so that a renderer can follow it without knowing the phases. */
 export type ProgressEvent =
-  | { readonly type: 'phase-start'; readonly phase: PhaseName; readonly budgetMs: number; readonly at: number }
+  | { readonly type: 'phase-start'; readonly phase: ProgressPhase; readonly budgetMs: number; readonly at: number }
   | {
       readonly type: 'mutant-tested';
       /** Repo-relative path of the mutant's file. */
@@ -25,6 +28,15 @@ export type ProgressEvent =
       readonly total: number;
       readonly at: number;
     }
-  | { readonly type: 'phase-end'; readonly phase: PhaseName; readonly status: PhaseStatus; readonly spentMs: number; readonly at: number };
+  | {
+      readonly type: 'function-suggested';
+      readonly file: string;
+      readonly name: string;
+      /** Functions finished so far, whatever came of them, this one included. */
+      readonly done: number;
+      readonly total: number;
+      readonly at: number;
+    }
+  | { readonly type: 'phase-end'; readonly phase: ProgressPhase; readonly status: PhaseStatus; readonly spentMs: number; readonly at: number };
 
 export type ProgressListener = (event: ProgressEvent) => void;
