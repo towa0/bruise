@@ -71,23 +71,34 @@ async function waitUntilDead(pids: readonly number[]): Promise<boolean> {
 describe('budget enforcement', () => {
   let repo: TempRepo;
   let pidFile: string;
+  let workerFile: string;
 
   beforeEach(() => {
     repo = createTempRepo();
     for (const file of ['src/a.ts', 'src/b.ts', 'src/c.ts']) repo.write(file, 'export const A = 1;\nexport const B = 2;\n');
     pidFile = path.join(path.dirname(repo.dir), 'grandchildren.txt');
+    workerFile = path.join(path.dirname(repo.dir), 'workers.txt');
     fs.writeFileSync(pidFile, '');
+    fs.writeFileSync(workerFile, '');
     process.env.BRUISE_FAKE_PIDS = pidFile;
+    process.env.BRUISE_FAKE_WORKERS = workerFile;
     process.env.BRUISE_FAKE_FILE = path.join(repo.dir, 'src/a.ts');
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     delete process.env.BRUISE_FAKE_PIDS;
+    delete process.env.BRUISE_FAKE_WORKERS;
     delete process.env.BRUISE_FAKE_FILE;
-    repo.cleanup();
+    try {
+      // A worker still exiting holds the repo folder as its working directory, and Windows refuses to remove it.
+      await waitUntilDead([...pids(workerFile), ...grandchildren()]);
+    } finally {
+      repo.cleanup();
+    }
   });
 
-  const grandchildren = (): number[] => fs.readFileSync(pidFile, 'utf8').split('\n').filter(Boolean).map(Number);
+  const pids = (file: string): number[] => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(Number);
+  const grandchildren = (): number[] => pids(pidFile);
 
   it('kills a batch at the total budget and keeps every result already streamed', async () => {
     const clock = manualClock();
@@ -115,6 +126,7 @@ describe('budget enforcement', () => {
   });
 
   it('counts a mutant as not tested only when it is in scope and listed', async () => {
+    const clock = manualClock();
     const result = await runMutation({
       targetRoot: repo.dir,
       ranges: [{ file: 'src/a.ts', startLine: 1, endLine: 1, kind: 'changed', staticRegion: false }],
@@ -122,6 +134,8 @@ describe('budget enforcement', () => {
       ignoreStatic: true,
       budgetMs: 1200,
       workerEntry: fakeWorker,
+      clock,
+      onWorkerMessage: killOnResult(clock),
     });
     expect(result.mutants).toEqual([]);
     expect(result.outOfScope).toBe(3);
@@ -133,12 +147,15 @@ describe('budget enforcement', () => {
     process.env.BRUISE_FAKE_OPTIONS = optionsFile;
     try {
       repo.write('src/a.ts', 'export const f = (a: number): boolean => a > 1 && a < 9;\n');
-      const request = { targetRoot: repo.dir, ranges: [range('src/a.ts')], intensity: 1 as const, ignoreStatic: true, budgetMs: 800, workerEntry: fakeWorker };
-      const many = await runMutation({ ...request, cores: 64 });
-      const few = await runMutation({ ...request, cores: 2 });
-      const given = await runMutation({ ...request, cores: 64, concurrency: 7 });
+      const request = () => {
+        const clock = manualClock();
+        return { targetRoot: repo.dir, ranges: [range('src/a.ts')], intensity: 1 as const, ignoreStatic: true, budgetMs: 800, workerEntry: fakeWorker, clock, onWorkerMessage: killOnResult(clock) };
+      };
+      const many = await runMutation({ ...request(), cores: 64 });
+      const few = await runMutation({ ...request(), cores: 2 });
+      const given = await runMutation({ ...request(), cores: 64, concurrency: 7 });
       repo.write('src/a.ts', 'export const A = 1;\n');
-      const none = await runMutation({ ...request, cores: 64 });
+      const none = await runMutation({ ...request(), cores: 64 });
       expect([many, few, given, none].map((result) => result.batches[0]?.concurrency)).toEqual([4, 1, 7, 1]);
       const sent = fs.readFileSync(optionsFile, 'utf8').trim().split('\n').map((line) => (JSON.parse(line) as { concurrency: number }).concurrency);
       expect(sent).toEqual([4, 1, 7, 1]);
@@ -168,6 +185,7 @@ describe('budget enforcement', () => {
   });
 
   it('kills the whole process tree, including processes the batch started', async () => {
+    const clock = manualClock();
     await runMutation({
       targetRoot: repo.dir,
       ranges: [range('src/a.ts')],
@@ -175,6 +193,8 @@ describe('budget enforcement', () => {
       ignoreStatic: true,
       budgetMs: 800,
       workerEntry: fakeWorker,
+      clock,
+      onWorkerMessage: killOnResult(clock),
     });
     const pids = grandchildren();
     expect(pids).toHaveLength(1);

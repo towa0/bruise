@@ -18,6 +18,7 @@ const mutant = (id, status) => ({
 
 process.once('message', (start) => {
   if (process.env.BRUISE_FAKE_OPTIONS) fs.appendFileSync(process.env.BRUISE_FAKE_OPTIONS, `${JSON.stringify(start.options)}\n`);
+  if (process.env.BRUISE_FAKE_WORKERS) fs.appendFileSync(process.env.BRUISE_FAKE_WORKERS, `${process.pid}\n`);
   // Stryker puts its sandbox in a folder of the target named by tempDirName.
   const sandbox = path.join(process.cwd(), start.options.tempDirName, 'sandbox-fake');
   fs.mkdirSync(sandbox, { recursive: true });

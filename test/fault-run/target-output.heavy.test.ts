@@ -42,7 +42,7 @@ async function run(onTargetOutput?: (text: string) => void): Promise<FaultRunRes
     configFile: path.join(app.dir, 'vitest.config.ts'),
     ranges: scope.ranges.filter((range) => range.file === 'src/clients/profile.ts'),
     intensity: 1,
-    budgetMs: 60_000,
+    budgetMs: 24 * 3_600_000,
     testDeadlineMs: 400,
     vitestNode,
     ...(onTargetOutput === undefined ? {} : { onTargetOutput }),

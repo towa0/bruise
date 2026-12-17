@@ -15,6 +15,8 @@ import { createSampleApp, history, type SampleApp } from '../helpers/sample-app.
 
 const TIMEOUT_MS = 90_000;
 const DEADLINE_MS = 400;
+// A run that must complete is given a budget no machine can spend, so its status never depends on speed.
+const UNSPENDABLE_BUDGET_MS = 24 * 3_600_000;
 
 interface RunOptions {
   readonly intensity: Intensity;
@@ -31,7 +33,7 @@ async function run(app: SampleApp, options: RunOptions): Promise<FaultRunResult>
     configFile: path.join(app.dir, 'vitest.config.ts'),
     ranges: scope.ranges,
     intensity: options.intensity,
-    budgetMs: options.budgetMs ?? 60_000,
+    budgetMs: options.budgetMs ?? UNSPENDABLE_BUDGET_MS,
     testDeadlineMs: DEADLINE_MS,
     vitestNode,
     ...(options.now === undefined ? {} : { now: options.now }),

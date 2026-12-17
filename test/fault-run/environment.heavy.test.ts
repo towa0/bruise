@@ -51,7 +51,7 @@ async function run(app: SampleApp): Promise<FaultRunResult> {
     configFile: path.join(app.dir, 'vitest.config.ts'),
     ranges: scope.ranges,
     intensity: 2,
-    budgetMs: 90_000,
+    budgetMs: 24 * 3_600_000,
     testDeadlineMs: DEADLINE_MS,
     vitestNode,
   });
