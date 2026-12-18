@@ -103,11 +103,12 @@ function describeInputs(args: readonly Arg[], params: readonly ParamInfo[], styl
 export function testName(request: Pick<RenderRequest, 'exportName' | 'params'>, rendered: RenderedCase, style: TestStyle): string {
   const inputs = describeInputs(rendered.args, request.params, style);
   const when = inputs.startsWith('called') ? inputs : `when ${inputs}`;
+  const subject = style.describe ? '' : `${request.exportName} `;
   if (rendered.outcome.kind === 'throws') {
     const [, name] = /^throws ([^:]+):/.exec(rendered.outcome.text) ?? [];
-    return `${request.exportName} throws ${name ?? 'an error'} ${when}`;
+    return `${subject}throws ${name ?? 'an error'} ${when}`;
   }
-  return `${request.exportName} returns ${describeValue(rendered.outcome.json, style)} ${when}`;
+  return `${subject}returns ${describeValue(rendered.outcome.json, style)} ${when}`;
 }
 
 /** "ArithmeticOperator at src/a.ts:13:20 and 14:23": the sites of one mutator in one file are named together. */

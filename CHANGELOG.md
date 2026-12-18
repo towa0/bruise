@@ -1,0 +1,38 @@
+# Changelog
+
+## 0.2.0 (not yet published)
+
+### Added
+
+- `bruise run --suggest` proposes a Vitest test for surviving mutants. A test is shown only after its exact file has passed twice on your code, type-checked under your `tsconfig.json`, and failed on every mutant it claims to kill. `--show-suggestions` prints the test code in the text report. Verified tests are written to `.bruise/suggestions/`, with the path to copy each one to.
+- Suggested tests follow the style of the existing test file nearest to the source: `it` or `test`, `describe` or not, quotes, semicolons, indentation, import extension and path aliases. When the tests use `describe`, each function gets a block named after it and the test names leave the function out.
+- Test names say what the test checks, with the parameter names: `returns 6 when parkingMinutes is 75 and pricePerHour is 6`. One comment line above each test lists the mutants it kills.
+- Suggestions can only pin what the code does now, so the report says so, and says which survivors could not get a suggestion and why (for example, the function calls `fetch` or takes a callback).
+- A "Suggestions" line in the live progress line on a terminal. Piped output is unchanged.
+- The JSON report gets `suggestions` and `suggestionSummary` when `--suggest` is used. `run --plan` shows the extra time suggestions need.
+
+### Changed
+
+- Survivors of one kind in one statement are listed as one finding, with the mutators and an example. `--all-findings` lists each one. The JSON report keeps every finding and adds `groupId` and `findingGroups`. Baseline entries, inline ignores, counts and exit codes still work per mutant.
+- Stryker now runs in `.bruise-stryker/`, two folders below the project root where it expects to be. A package whose `tsconfig` extends a config outside its own folder, as in a monorepo, no longer fails its first test run. The folder is git-ignored and removed at the end of the run, after an error, and after a budget kill.
+
+- Terminal colours use the colour depth of the output stream, never below the 16 ANSI colours. Truecolor and 256-colour terminals get the colours of the landing site. `BRUISE_COLOR=16` keeps the 16-colour set for light backgrounds.
+- The README is now a landing page, and usage, options, verdicts and the JSON fields moved to `docs/reference.md`. There is a landing site for GitHub Pages.
+
+### Fixed
+
+- Escaped faults on Node 22 are no longer reported as handled. undici adds the project's `fetch` call as a stack frame, which was taken for the place the project raised the error. bruise now looks for the fault's own error first.
+
+## 0.1.0 (2026-11-30)
+
+First public release.
+
+### Added
+
+- `bruise run` checks the code you changed with two questions: would your tests notice if this code were wrong (mutation testing with Stryker), and would they notice if the network failed (fault injection for `fetch` calls).
+- The mutation phase runs Stryker on the diff only. The fault phase makes each `fetch` in scope hang, refuse the connection, answer with an HTTP 500 or return malformed JSON, and judges by the error that failed the test.
+- Presets `poke`, `prod` and `shake` that set the time budget and how much is checked, a seeded choice of what to run, and `run --plan` to see the cost first.
+- A baseline file and inline ignores for known findings, and strict mode.
+- Text and JSON reports with a schema version, handled fault sites listed with their evidence, a summary, colour, and progress on the terminal.
+- Exit codes by findings, and a status that never says clean unless everything in scope was checked.
+- Invalid mutants are left out of the coverage count once a valid mutant has run.

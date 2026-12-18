@@ -90,7 +90,7 @@ function request(behaviour: Behaviour, overrides: Partial<VerifyRequest> = {}): 
 describe('verification of one source file', () => {
   it('keeps the fewest tests that kill the most mutants and proves the bytes it returns', async () => {
     const result = await verifyFile(request({ kills: { m1: [1, 2], m2: [2, 3] } }));
-    expect(result.verified).toEqual([{ groupId: 'g1', testName: 'f returns 4 when n is 2', mutantIds: ['m1', 'm2'] }]);
+    expect(result.verified).toEqual([{ groupId: 'g1', testName: 'returns 4 when n is 2', mutantIds: ['m1', 'm2'] }]);
     expect(result.unproven).toEqual([]);
     expect(result.text).toContain('expect(f(2)).toBe(4);');
     expect(result.text).not.toContain('bruise candidate');
@@ -99,7 +99,7 @@ describe('verification of one source file', () => {
   it('finds the tests that killed a mutant whether Stryker joins the describe title with " > " or with a space', async () => {
     for (const separator of [' > ', ' ']) {
       const result = await verifyFile(request({ kills: { m1: [1, 2], m2: [2, 3] }, separator }));
-      expect(result.verified).toEqual([{ groupId: 'g1', testName: 'f returns 4 when n is 2', mutantIds: ['m1', 'm2'] }]);
+      expect(result.verified).toEqual([{ groupId: 'g1', testName: 'returns 4 when n is 2', mutantIds: ['m1', 'm2'] }]);
     }
   });
 
@@ -128,7 +128,7 @@ describe('verification of one source file', () => {
   it('calls a test that passes once and fails once flaky, and takes another candidate', async () => {
     // Run 1 is the candidate file; runs 2 and 3 confirm the chosen bytes.
     const result = await verifyFile(request({ kills: { m1: [1, 2], m2: [1, 2] }, passes: (input, run) => !(input === 1 && run === 3) }));
-    expect(result.verified).toEqual([{ groupId: 'g1', testName: 'f returns 4 when n is 2', mutantIds: ['m1', 'm2'] }]);
+    expect(result.verified).toEqual([{ groupId: 'g1', testName: 'returns 4 when n is 2', mutantIds: ['m1', 'm2'] }]);
     expect(result.text).not.toContain('f(1)');
   });
 
@@ -189,7 +189,7 @@ describe('a budget that runs out in the middle of a file', () => {
   // One function takes two candidate runs, two confirming runs and one confirming mutation: 5 steps.
   it('keeps what was confirmed and leaves only the unfinished function not attempted', async () => {
     const result = await verifyFile(twoFunctions(BOTH, 8 * STEP_MS));
-    expect(result.verified).toEqual([{ groupId: 'g1', testName: 'f returns 2 when n is 1', mutantIds: ['m1'] }]);
+    expect(result.verified).toEqual([{ groupId: 'g1', testName: 'returns 2 when n is 1', mutantIds: ['m1'] }]);
     expect(result.unproven).toMatchObject([{ groupId: 'g2', status: 'not-attempted', reason: 'budget', mutantIds: ['m2'] }]);
     expect(result.text).toContain('expect(f(1)).toBe(2);');
     expect(result.text).not.toContain('g(2)');
@@ -249,7 +249,7 @@ describe('a test that does not type-check, with the real type check', () => {
 
   it('takes another candidate that does type-check', async () => {
     const result = await verify(['two', 2]);
-    expect(result.verified.map((test) => test.testName)).toEqual(['f returns 4 when n is 2']);
+    expect(result.verified.map((test) => test.testName)).toEqual(['returns 4 when n is 2']);
     expect(result.text).not.toContain('two');
   });
 });

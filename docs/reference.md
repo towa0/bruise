@@ -383,7 +383,7 @@ With `--suggest`, `suggestions` has one entry per finding group, status, reason 
 - `status`: `verified` (proven), `rejected` (tried, not proven), `refused` (not tried, bruise cannot suggest for this code), `not-attempted` (over the level's group limit, or the time ran out).
 - `mutantIds`: the `findings[].id` of each mutant the entry speaks for. An id is stable for the same code.
 - `file`: the source file.
-- `testName`, `path`, `applyTo`: the test's name, the suggestion file, and where to copy it; `null` unless verified.
+- `testName`, `path`, `applyTo`: the test's name, the suggestion file, and where to copy it; `null` unless verified. When the repository's tests use `describe`, each function's tests sit in a `describe` named after it and the name leaves the function out (`returns 6 when parkingMinutes is 75 and pricePerHour is 6`).
 - `reason`: why it is not verified, as the text report shows it; `null` when verified.
 - `detail`: what was seen, such as the compiler's message; `null` when there is no more to say.
 

@@ -163,12 +163,12 @@ describe('the suggestion file', () => {
         '',
         "describe('shipping', () => {",
         '  // bruise suggestion: kills EqualityOperator at src/pricing.ts:2:10; expected value pins current behaviour',
-        "  it('shipping returns 0 when total is 120', () => {",
+        "  it('returns 0 when total is 120', () => {",
         '    expect(shipping(120)).toBe(0);',
         '  });',
         '',
         '  // bruise suggestion: kills EqualityOperator at src/pricing.ts:2:10; expected value pins current behaviour',
-        "  it('shipping returns 5 when total is 119', () => {",
+        "  it('returns 5 when total is 119', () => {",
         '    expect(shipping(119)).toBe(5);',
         '  });',
         '});',
@@ -261,13 +261,27 @@ describe('values and names', () => {
       { name: 'label', optional: false, domain: { kind: 'string' } },
       { name: 'count', optional: false, domain: { kind: 'number' } },
     ] as const;
-    expect(testName({ exportName: 'check', params }, rendered, STYLE)).toBe(`check returns true when label is "${'a'.repeat(36)}... and count is 2`);
+    expect(testName({ exportName: 'check', params }, rendered, STYLE)).toBe(`returns true when label is "${'a'.repeat(36)}... and count is 2`);
+  });
+
+  it('leaves the function name out of the test name inside a describe block that carries it, and keeps it without one', () => {
+    const params = [{ name: 'total', optional: false, domain: { kind: 'number' } }] as const;
+    const returns: RenderedCase = { args: [120], outcome: { kind: 'value', json: 0 }, kills: [SITE] };
+    const throws: RenderedCase = { args: [-1], outcome: { kind: 'throws', text: 'throws RangeError: negative' }, kills: [SITE] };
+    const plain: TestStyle = { ...STYLE, describe: false };
+    expect(testName({ exportName: 'shipping', params }, returns, STYLE)).toBe('returns 0 when total is 120');
+    expect(testName({ exportName: 'shipping', params }, throws, STYLE)).toBe('throws RangeError when total is -1');
+    expect(testName({ exportName: 'shipping', params }, returns, plain)).toBe('shipping returns 0 when total is 120');
+    const text = renderSuggestion(request({ params, cases: [returns] }));
+    expect(text).toContain("describe('shipping', () => {");
+    expect(text).toContain("  it('returns 0 when total is 120', () => {");
+    expect(text).not.toContain('shipping returns');
   });
 
   it('names an input by its position when the parameter has no plain name, and a call without inputs as such', () => {
     const params = [{ name: '{ a, b }', optional: false, domain: { kind: 'number' } }] as const;
-    expect(testName({ exportName: 'check', params }, { args: [1], outcome: { kind: 'value', json: 2 }, kills: [SITE] }, STYLE)).toBe('check returns 2 when argument 1 is 1');
-    expect(testName({ exportName: 'now', params: [] }, { args: [], outcome: { kind: 'value', json: 2 }, kills: [SITE] }, STYLE)).toBe('now returns 2 called with no arguments');
+    expect(testName({ exportName: 'check', params }, { args: [1], outcome: { kind: 'value', json: 2 }, kills: [SITE] }, STYLE)).toBe('returns 2 when argument 1 is 1');
+    expect(testName({ exportName: 'now', params: [] }, { args: [], outcome: { kind: 'value', json: 2 }, kills: [SITE] }, STYLE)).toBe('returns 2 called with no arguments');
   });
 
   it('leaves out the trailing optional parameters the test does not pass', () => {
@@ -275,7 +289,7 @@ describe('values and names', () => {
       { name: 'a', optional: false, domain: { kind: 'number' } },
       { name: 'b', optional: true, domain: { kind: 'number' } },
     ] as const;
-    expect(testName({ exportName: 'f', params }, { args: [1, undefined], outcome: { kind: 'value', json: 2 }, kills: [SITE] }, STYLE)).toBe('f returns 2 when a is 1');
+    expect(testName({ exportName: 'f', params }, { args: [1, undefined], outcome: { kind: 'value', json: 2 }, kills: [SITE] }, STYLE)).toBe('returns 2 when a is 1');
   });
 
   it('names the sites of one mutator together on the one comment line', () => {
@@ -302,6 +316,6 @@ describe('a suggestion for a real function', () => {
       params: result.fn.params,
       cases: [{ args: [120], outcome: { kind: 'value', json: 0 }, kills: [SITE] }],
     });
-    expect(text).toContain("it('shipping returns 0 when total is 120', () => {");
+    expect(text).toContain("it('returns 0 when total is 120', () => {");
   });
 });
