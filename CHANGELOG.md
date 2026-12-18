@@ -19,6 +19,8 @@
 - Terminal colours use the colour depth of the output stream, never below the 16 ANSI colours. Truecolor and 256-colour terminals get the colours of the landing site. `BRUISE_COLOR=16` keeps the 16-colour set for light backgrounds.
 - The README is now a landing page, and usage, options, verdicts and the JSON fields moved to `docs/reference.md`. There is a landing site for GitHub Pages.
 
+- `CHANGELOG.md` is now part of the npm package.
+
 ### Fixed
 
 - Escaped faults on Node 22 are no longer reported as handled. undici adds the project's `fetch` call as a stack frame, which was taken for the place the project raised the error. bruise now looks for the fault's own error first.

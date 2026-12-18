@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>bruise: find the soft spots in your tests</title>
-<meta name="description" content="bruise checks the code a branch changed in a TypeScript project tested with Vitest: mutation testing on the changed lines, and fault injection on the outgoing fetch, http and https calls they make.">
+<meta name="description" content="bruise checks the code a branch changed in a TypeScript project tested with Vitest: mutation testing on the changed lines, and fault injection on the outgoing fetch, http and https calls they make. It can also write a proven test for a surviving mutant.">
 <link rel="canonical" href="https://towa0.github.io/bruise/">
 <meta name="theme-color" content="#0B0713">
 <meta name="color-scheme" content="dark">
@@ -176,6 +176,92 @@
   </div>
 </section>
 
+<section class="section" id="suggest" data-stage="2" aria-labelledby="sug-title">
+  <p class="kicker">Suggested tests</p>
+  <h2 id="sug-title">It writes the <em>missing</em> test.</h2>
+  <p class="intro">With <code>--suggest</code>, bruise tries to close the gap a surviving mutant leaves. It shows a test only after it has run it: on your code, and on the mutant.</p>
+  <div class="sug-grid">
+    <div class="sug-stage">
+      <figure class="code-card">
+        <figcaption>src/discount.ts <span class="illus">sample run</span></figcaption>
+        <pre class="code"><code><span class="cl">export function discountPercent(orderTotal: number): number {</span>
+<span class="cl mut-line" id="sug-line">  <span class="mut-kw">if</span> (orderTotal &gt; 0 &amp;&amp; orderTotal <span class="mut-op" id="sug-op">&gt;=</span> 120) {</span>
+<span class="cl">    return 10;</span>
+<span class="cl">  }</span>
+<span class="cl">  return 0;</span>
+<span class="cl">}</span></code></pre>
+      </figure>
+      <figure class="code-card">
+        <figcaption>.bruise/suggestions/src/discount.bruise.suggestion.ts <span class="illus">sample run</span></figcaption>
+        <pre class="code" id="sug-test" tabindex="0" role="region" aria-label="The suggested test file"><code><span class="cl sug-ln">import { describe, expect, it } from 'vitest';</span>
+<span class="cl sug-ln">import { discountPercent } from '../src/discount.js';</span>
+<span class="cl sug-ln"> </span>
+<span class="cl sug-ln">describe('discountPercent', () =&gt; {</span>
+<span class="cl sug-ln sug-note">  // bruise suggestion: kills EqualityOperator at src/discount.ts:2:25; expected value pins current behaviour</span>
+<span class="cl sug-ln">  it('returns 10 when orderTotal is 120', () =&gt; {</span>
+<span class="cl sug-ln">    expect(discountPercent(120)).toBe(10);</span>
+<span class="cl sug-ln">  });</span>
+<span class="cl sug-ln">});</span></code></pre>
+      </figure>
+    </div>
+    <div class="sug-side">
+      <ol class="sug-steps">
+        <li class="sug-step">
+          <p class="step-title"><span class="step-n">1</span>A mutant survived</p>
+          <p>Changing <code>&gt;=</code> to <code>&gt;</code> broke nothing. No test checks an order of exactly 120.</p>
+        </li>
+        <li class="sug-step">
+          <p class="step-title"><span class="step-n">2</span>It probes the function</p>
+          <p>In a temporary copy of your repo, bruise calls <code>discountPercent</code> with the arguments of your existing calls, then with values around the constants in the changed line.</p>
+          <ul class="probe" id="sug-probe" aria-label="Inputs tried and what the original returned">
+            <li class="probe-in" data-from="your tests"><code>250</code><span>10</span></li>
+            <li class="probe-in" data-from="your tests"><code>50</code><span>0</span></li>
+            <li class="probe-in" data-from="near 120"><code>119</code><span>0</span></li>
+            <li class="probe-in tells" data-tells data-from="near 120"><code>120</code><span>10</span></li>
+            <li class="probe-in" data-from="near 120"><code>121</code><span>10</span></li>
+          </ul>
+          <p class="probe-note" id="sug-probe-note">The mutant returns <code>0</code> for 120. That input tells them apart.</p>
+        </li>
+        <li class="sug-step">
+          <p class="step-title"><span class="step-n">3</span>It writes the test, then proves it</p>
+          <ol class="sug-checks" id="sug-checks">
+            <li><span class="t-dot ok"></span>passes on your code, twice</li>
+            <li><span class="t-dot ok"></span>type-checks under your <code>tsconfig.json</code></li>
+            <li><span class="t-dot ok"></span>fails on the mutant</li>
+          </ol>
+          <div class="mutant killed" id="sug-mutant">
+            <span class="m-name">EqualityOperator</span>
+            <span class="m-dots"><span class="m-dot fail"></span></span>
+            <span class="m-change"><b>orderTotal &gt; 120</b></span>
+            <span class="m-status">killed by the new test</span>
+          </div>
+        </li>
+      </ol>
+      <div class="stamp-wrap sug-stamp-wrap" aria-live="polite" aria-atomic="true">
+        <p class="stamp handled show" id="sug-stamp">verified</p>
+      </div>
+      <button type="button" class="btn btn-quiet replay" id="sug-replay">Replay</button>
+    </div>
+  </div>
+  <p class="caveat reveal"><strong>It pins what the code does now.</strong> The expected value is whatever your code returned. If the code has a bug, the test asserts the bug. Check that the expected value is what you want.</p>
+  <div class="cards sug-cards">
+    <article class="card reveal">
+      <p class="card-tag">rejected, passes on mutant</p>
+      <h3>It does not guess.</h3>
+      <p>In the same run, <code>orderTotal &gt; 0</code> turned into <code>&gt;= 0</code> survived too. The line already needs <code>orderTotal &gt;= 120</code>, so no input tells the two apart, and bruise shows no test for it.</p>
+      <pre class="mini" aria-label="Report lines">rejected: passes on mutant (1 item)
+  src/discount.ts:2</pre>
+    </article>
+    <article class="card card-blue reveal">
+      <p class="card-tag">refused, calls fetch</p>
+      <h3>It says when it cannot.</h3>
+      <p><code>checkStock</code> calls <code>fetch</code>, and bruise does not suggest tests for code that does. It lists the survivor with that reason instead.</p>
+      <pre class="mini" aria-label="Report lines">refused: the code calls fetch or http (1 item)
+  src/clients/inventory.ts:9</pre>
+    </article>
+  </div>
+</section>
+
 <section class="section" id="faults" data-stage="2" aria-labelledby="fault-title">
   <p class="kicker">Fault phase</p>
   <h2 id="fault-title">Then it cuts the <em>wire</em>.</h2>
@@ -218,9 +304,9 @@
 <section class="section" id="output" data-stage="3" aria-labelledby="out-title">
   <p class="kicker">Output</p>
   <h2 id="out-title">A <em>real</em> report.</h2>
-  <p class="intro">A Prod run on a real repo, as a terminal shows it. Trimmed: file locations and most of the 28 survived mutants are left out.</p>
+  <p class="intro">A Prod run with <code>--suggest</code> on the sample app in this repo, as a terminal shows it. Survivors of one statement are grouped, and the verified test comes with the code. The list of invalid mutants and the time of each phase are left out.</p>
   <figure class="term reveal">
-    <figcaption class="term-bar"><span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>sample run, a real repo</span></figcaption>
+    <figcaption class="term-bar"><span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>sample run, the sample app</span></figcaption>
     <pre class="term-body" id="term" tabindex="0" role="region" aria-label="Terminal output of a sample run"></pre>
     <button type="button" class="btn btn-quiet replay term-replay" id="term-replay">Replay</button>
   </figure>
@@ -259,6 +345,18 @@
       <h3><code>--seed</code></h3>
       <p>When a cap or the budget forces a choice, the seed breaks ties. The same seed, diff and config give the same selection and order.</p>
     </article>
+    <article class="ci reveal">
+      <h3><code>--suggest</code></h3>
+      <p>Adds time on top of the budget: 1 min at Poke, 2 at Prod, 4 at Shake, for at most 1, 3 or 10 groups of survivors. It never changes the run status or the exit code.</p>
+    </article>
+    <article class="ci reveal">
+      <h3><code>--show-suggestions</code></h3>
+      <p>Prints the code of each verified test in the text report. The files are in <code>.bruise/suggestions/</code>, which is git-ignored. bruise never edits your source or your tests.</p>
+    </article>
+    <article class="ci reveal">
+      <h3>Suggestions in <code>--json</code></h3>
+      <p>Adds <code>suggestions</code>, one entry per group of survivors with its status (<code>verified</code>, <code>rejected</code>, <code>refused</code> or <code>not-attempted</code>) and reason, and <code>suggestionSummary</code>.</p>
+    </article>
   </div>
 </section>
 
@@ -270,6 +368,8 @@
     <li class="limit reveal"><span class="sev sev-medium">[medium]</span><p>Under the <code>happy-dom</code> environment the fault phase is inconclusive: happy-dom replaces <code>fetch</code> and <code>Request</code> with its own, which bruise cannot fault yet.</p></li>
     <li class="limit reveal"><span class="sev sev-medium">[medium]</span><p>Only global <code>fetch</code> and the <code>node:http</code> and <code>node:https</code> request functions are faulted, including when a library calls them. Other transports, for example <code>undici.request</code>, raw <code>net</code> sockets or WebSockets, are not seen.</p></li>
     <li class="limit reveal"><span class="sev sev-medium">[medium]</span><p>A fake injected in place of the HTTP client, such as a stub passed into a function or a test double for the client module, makes no real call, so there is no call site to fault.</p></li>
+    <li class="limit reveal"><span class="sev sev-medium">[medium]</span><p>To find inputs, <code>--suggest</code> runs your exported functions with generated arguments, in a copy of the repository in the OS temp directory, with <code>fetch</code> and sockets blocked. That is not a sandbox: do not use it on code you would not run.</p></li>
+    <li class="limit reveal"><span class="sev sev-low">[low]</span><p>A survivor gets no suggestion when it is not in an exported function, or the function takes a callback or a class instance, or calls <code>fetch</code>, the file system, the clock or randomness, or returns a value that differs between runs. It is listed with its reason.</p></li>
     <li class="limit reveal"><span class="sev sev-low">[low]</span><p>Handled means only that the fault did not escape: a wrong fallback value is still handled.</p></li>
     <li class="limit reveal"><span class="sev sev-low">[low]</span><p>Tests that assert only happy-path values fail under every fault, whatever the code did. bruise then judges by the error that failed the test, so it can tell a fault that escaped from one the code dealt with, but it cannot tell whether the code's fallback is right; that is for the project's own tests.</p></li>
   </ol>
@@ -283,8 +383,9 @@
     <li><p>Install it next to Vitest.</p><div class="install"><code id="s1">npm install --save-dev bruise</code><button type="button" class="copy" data-copy="s1"><span class="copy-label">Copy</span></button></div></li>
     <li><p>See what a run would do, without running anything.</p><div class="install"><code id="s2">npx bruise run --plan --level poke</code><button type="button" class="copy" data-copy="s2"><span class="copy-label">Copy</span></button></div></li>
     <li><p>Run it. The base ref must be available locally, for example <code>origin/main</code> after a fetch.</p><div class="install"><code id="s3">npx bruise run --level poke</code><button type="button" class="copy" data-copy="s3"><span class="copy-label">Copy</span></button></div></li>
+    <li><p>Ask for tests for the survivors. Each level adds time on top of its budget: 1 min at Poke, 2 at Prod, 4 at Shake.</p><div class="install"><code id="s4">npx bruise run --level prod --suggest --show-suggestions</code><button type="button" class="copy" data-copy="s4"><span class="copy-label">Copy</span></button></div></li>
   </ol>
-  <p class="note">Node.js 22.12 or later on the 22 line, or Node.js 24. Vitest 4.1 or later, below 6, in the <code>node</code> or <code>jsdom</code> environment.</p>
+  <p class="note">Node.js 22.12 or later on the 22 line, or Node.js 24. Vitest 4.1 or later, below 6, in the <code>node</code> or <code>jsdom</code> environment. In a monorepo, a package whose <code>tsconfig.json</code> extends a shared one outside its folder works with <code>--cwd</code>.</p>
 </section>
 
 </main>

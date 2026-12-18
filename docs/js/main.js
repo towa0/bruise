@@ -2,6 +2,7 @@ import { initBlob } from './blob.js';
 import { initFaults } from './faults.js';
 import { initMutation } from './mutation.js';
 import { initPresets } from './presets.js';
+import { initSuggest } from './suggest.js';
 import { initTerminal } from './terminal.js';
 
 const root = document.documentElement;
@@ -116,5 +117,6 @@ initCards();
 initBlob(document.getElementById('blob'), document.getElementById('blob-poke'));
 initPresets(document.getElementById('scope'), document.getElementById('diff'));
 initMutation(document.getElementById('mutation'));
+initSuggest(document.getElementById('suggest'));
 initFaults(document.getElementById('faults'));
 initTerminal(document.querySelector('.term'));

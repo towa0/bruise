@@ -543,6 +543,39 @@ h2 em { letter-spacing: -.02em; padding-right: .02em; }
 .t-survived dd { color: var(--violet-text); }
 .t-invalid dd { color: var(--yellow); }
 
+/* suggested tests */
+
+.sug-grid { display: grid; gap: 1.25rem; margin-top: clamp(2.5rem, 6vw, 4rem); }
+@media (min-width: 980px) { .sug-grid { grid-template-columns: 1.05fr 1fr; align-items: start; } }
+.sug-stage, .sug-side { display: grid; gap: 1rem; align-content: start; }
+.sug-ln { transition: opacity .25s ease; }
+.sug-ln.off { opacity: 0; }
+.sug-note { color: var(--dim); }
+.sug-steps { display: grid; gap: .75rem; }
+.sug-step { display: grid; gap: .6rem; padding: .9rem 1rem; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); font-size: .95rem; }
+.step-title { display: flex; align-items: center; gap: .6rem; font-weight: 600; }
+.step-n { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; border: 1px solid var(--violet); color: var(--violet-text); font-family: var(--mono); font-size: .7rem; }
+.probe { display: flex; flex-wrap: wrap; gap: .45rem; }
+.probe-in { display: flex; align-items: baseline; gap: .5rem; padding: .3rem .6rem; border-radius: 8px; border: 1px solid var(--line); font-family: var(--mono); font-size: .78rem; transition: opacity .3s ease, border-color .3s ease, background-color .3s ease; }
+.probe-in span::before { content: "\2192\00a0"; color: var(--dim); }
+.js .probe-in:not(.on) { opacity: 0; }
+.probe-in.tells { border-color: var(--violet); background: color-mix(in oklab, var(--violet) 18%, transparent); }
+.probe-note { font-size: .88rem; color: color-mix(in oklab, var(--text) 85%, var(--dim)); transition: opacity .3s ease; }
+.probe-note.off { opacity: 0; }
+.sug-checks { display: grid; gap: .35rem; }
+.sug-checks li { display: flex; align-items: center; gap: .7rem; }
+.t-dot.ok { background: var(--green); border-color: var(--green); }
+.mutant.pending { border-style: dashed; }
+.sug-side .stamp-wrap { min-height: 4.5rem; }
+.sug-stage figcaption { flex-wrap: wrap; overflow-wrap: anywhere; }
+.sug-stage .code { font-size: clamp(.64rem, 2.5vw, .78rem); }
+.caveat { margin-top: 1.5rem; padding: .9rem 1rem; border-radius: 12px; border-left: 3px solid var(--yellow); background: color-mix(in oklab, var(--yellow) 8%, var(--panel)); font-size: .95rem; max-width: 70ch; }
+.sug-cards { margin-top: 1.5rem; }
+.sug-cards .card { min-height: 0; justify-content: flex-start; }
+.sug-cards .card h3 { font-size: clamp(1.5rem, 4.2vw, 2.2rem); }
+.sug-cards .card p:not(.card-tag) { max-width: 46ch; color: color-mix(in oklab, var(--text) 82%, var(--dim)); }
+.mini { margin-top: .9rem; padding: .7rem .9rem; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); font-family: var(--mono); font-size: clamp(.62rem, 2.4vw, .74rem); line-height: 1.7; color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; }
+
 /* faults */
 
 .fault-lab { display: grid; gap: 1.5rem; margin-top: clamp(2.5rem, 6vw, 4rem); }

@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/towa0/bruise/main/docs/assets/output.png" alt="A bruise report in a terminal: findings by severity, handled fault sites and a summary of killed, survived and invalid mutants" width="900">
+  <img src="https://raw.githubusercontent.com/towa0/bruise/main/docs/assets/output.png" alt="A bruise report in a terminal: findings by severity with survivors grouped by statement, a verified suggested test, the survivors it could not suggest for, handled fault sites and a summary" width="900">
 </p>
 
 ```sh
@@ -46,10 +46,21 @@ npx bruise run --plan --level prod
 ## Suggested tests
 
 ```sh
-npx bruise run --level prod --suggest
+npx bruise run --level prod --suggest --show-suggestions
 ```
 
-For a surviving mutant, `--suggest` proposes a Vitest test and proves it first: it passes on your code and fails on the mutant. `--show-suggestions` prints the code; the files are under `.bruise/suggestions/`, and bruise never edits your source or tests. A suggestion pins what the code does now, so check that the expected value is what you want. To find inputs, bruise runs your exported functions with generated arguments in a temporary copy of the repository. What it can and cannot suggest for is in [Suggested tests](https://github.com/towa0/bruise/blob/main/docs/reference.md#suggested-tests).
+For a surviving mutant, `--suggest` writes a Vitest test and proves it before showing it: the exact file passes twice on your code, type-checks under your `tsconfig.json`, and fails on the mutant. The test follows the style of the test file nearest to the source. `--show-suggestions` prints the code; the files are under `.bruise/suggestions/`, with the path to copy each one to, and bruise never edits your source or tests.
+
+**A suggestion pins what the code does now.** The expected value is what your code returned, so if the code has a bug, the test asserts the bug. Check that the expected value is what you want.
+
+Each level adds time on top of its budget, and tries at most so many groups of survivors. Suggestions never change the run status or the exit code.
+
+| | Poke | Prod | Shake |
+| --- | --- | --- | --- |
+| Extra time for suggestions | 1 min | 2 min | 4 min |
+| Groups of survivors tried, at most | 1 | 3 | 10 |
+
+A survivor gets no suggestion when it is not in an exported function, when the function takes a callback or a class instance, when it calls `fetch`, the file system, the clock or randomness, or when it returns a value that differs between runs. It is listed under "Not suggested" with its reason, and a test that was tried and not proven is listed as rejected. To find inputs, bruise runs your exported functions with generated arguments in a copy of the repository in the OS temp directory, with `fetch` and sockets blocked. That is not a sandbox: do not use `--suggest` on code you would not run. The full list is in [Suggested tests](https://github.com/towa0/bruise/blob/main/docs/reference.md#suggested-tests).
 
 ## Requirements
 
@@ -74,6 +85,8 @@ npx bruise run --level shake --strict --cwd packages/api
 | 2 | The run is `inconclusive` or `error`; with `--strict`, also `partial` or `nothing-checkable`. |
 
 - `--strict`: exit 2 whenever anything in scope was not checked.
+- `--suggest`: adds the time slice above to the run. With `--json`, the report gets `suggestions` and `suggestionSummary`; each entry's status is `verified`, `rejected`, `refused` or `not-attempted`.
+- Monorepos: a package whose `tsconfig.json` extends a shared one outside its folder works with `--cwd`.
 - `--json` prints a report with `"schemaVersion": 1`. The version is raised on any change that removes, renames or retypes a field; new fields may appear without a version change. See [JSON report fields](https://github.com/towa0/bruise/blob/main/docs/reference.md#json-report-fields-schema-version-1).
 - Baseline: `bruise baseline --level <name>` runs the same check as `bruise run` with the same flags, prints its report, and writes the current findings to `bruise-baseline.json` at the repository root. Commit that file; it is not under `.bruise/`. An ignored finding never counts toward the exit code, and it is always reported. See [Baseline and ignores](https://github.com/towa0/bruise/blob/main/docs/reference.md#baseline-and-ignores).
 - Inline ignores: a `// bruise-ignore: <reason>` comment on the line directly above a statement sets aside the findings inside that statement, nested statements included, for both mutants and fault call sites. The reason is required.
