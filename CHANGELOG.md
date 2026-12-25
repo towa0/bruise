@@ -8,7 +8,7 @@ Upgrading can produce new findings and exit code 1 on code that passed before.
 
 - The `http-429` fault kind, at Prod and Shake, last in the run order: each call to the site gets `429 Too Many Requests` with `Retry-After: 1`. It reports `rate-limit-ignored` and `rate-limit-mishandled`. The JSON report's `schemaVersion` stays 1.
 
-## 0.2.1 (not yet published)
+## 0.2.1 (2026-12-26)
 
 ### Fixed
 
@@ -20,7 +20,7 @@ Upgrading can produce new findings and exit code 1 on code that passed before.
 - Suggestions are faster. The functions of one source file are now proven together: one run of the candidate tests, one Stryker run to find which test kills which mutant and one to confirm the final file serve the whole file, where each function used to start Stryker twice. A test is still verified only after the final file passes twice on your code, type-checks and fails on every mutant it claims to kill. If the slice runs out while a file is being proven, the whole file is reported as not attempted, where before the functions finished earlier were kept.
 - `homepage` in `package.json` points to the landing site.
 
-## 0.2.0 (not yet published)
+## 0.2.0 (2026-12-18)
 
 ### Added
 

@@ -1,6 +1,6 @@
 {
   "name": "bruise",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Find the soft spots in your tests. Measures whether a TypeScript project's tests catch bugs in the code a branch changed, and whether the outgoing calls that code makes survive a dependency that hangs, answers with an error or a malformed body, or refuses the connection.",
   "keywords": [
     "mutation-testing",
