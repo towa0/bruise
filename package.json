@@ -50,6 +50,8 @@
     "prepack": "npm run clean && npm run build",
     "typecheck": "tsc --noEmit && tsc --noEmit -p fixtures/sample-app",
     "lint": "eslint .",
+    "verify": "npm run typecheck && npm run lint -- --ignore-pattern .claude/ && npm test",
+    "verify:fast": "npm run typecheck && npm run lint -- --ignore-pattern .claude/ && vitest run --project unit --changed --passWithNoTests",
     "test": "vitest run",
     "test:unit": "vitest run --project unit",
     "test:e2e": "vitest run --project e2e",
