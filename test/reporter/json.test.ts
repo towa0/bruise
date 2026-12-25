@@ -25,7 +25,7 @@ const ITEM = fields({
   file: 'string',
   line: nullable('number'),
   reason: 'string',
-  faultKind: nullable(oneOf('blackhole', 'http-500', 'malformed-json', 'connection-refused')),
+  faultKind: nullable(oneOf('blackhole', 'http-500', 'malformed-json', 'connection-refused', 'http-429')),
 });
 
 const FINDING_FIELDS: Readonly<Record<string, Shape>> = {
@@ -40,6 +40,8 @@ const FINDING_FIELDS: Readonly<Record<string, Shape>> = {
     'refusal-mishandled',
     'error-status-ignored',
     'error-status-mishandled',
+    'rate-limit-ignored',
+    'rate-limit-mishandled',
     'malformed-json-mishandled',
   ),
   file: 'string',
@@ -61,7 +63,7 @@ const FINDING_FIELDS: Readonly<Record<string, Shape>> = {
     }),
   ),
   fault: nullable(
-    fields({ kind: oneOf('blackhole', 'http-500', 'malformed-json', 'connection-refused'), verdict: 'string', path: oneOf('fetch', 'http'), tests: list('string'), reachedFrom: list('string'), notFaultedFrom: list('string') }),
+    fields({ kind: oneOf('blackhole', 'http-500', 'malformed-json', 'connection-refused', 'http-429'), verdict: 'string', path: oneOf('fetch', 'http'), tests: list('string'), reachedFrom: list('string'), notFaultedFrom: list('string') }),
   ),
 };
 
@@ -148,7 +150,7 @@ const SCHEMA_V1: Shape = fields({
         line: 'number',
         column: 'number',
         functionName: nullable('string'),
-        faultKind: oneOf('blackhole', 'http-500', 'malformed-json', 'connection-refused'),
+        faultKind: oneOf('blackhole', 'http-500', 'malformed-json', 'connection-refused', 'http-429'),
         verdict: 'string',
         outcome: oneOf('handled', 'finding'),
         findingKind: nullable('string'),

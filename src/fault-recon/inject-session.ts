@@ -6,6 +6,7 @@ import { installInjection, type InjectedEvent } from '../fault-injector/inject.j
 import type { ResponseWatch } from '../fault-injector/response-use.js';
 import { INJECTORS } from '../fault-injector/injectors.js';
 import { MALFORMED_BODY, watchJsonParse } from '../fault-injector/malformed-json.js';
+import { RATE_LIMIT_BODY } from '../fault-injector/rate-limit.js';
 import { SERVER_ERROR_BODY } from '../fault-injector/server-error.js';
 import { targetsSite } from './call-site.js';
 import { traceFailure } from './failure.js';
@@ -46,6 +47,7 @@ export type LateEscape = (owner: TestBody, failure: FailureEvidence) => void;
 const PARSED_BODIES: Readonly<Partial<Record<FaultMode['faultKind'], string>>> = {
   'malformed-json': MALFORMED_BODY,
   'http-500': SERVER_ERROR_BODY,
+  'http-429': RATE_LIMIT_BODY,
 };
 
 /** Answers every call the selected test bodies make to the site with the mode's fault, and nothing else. */

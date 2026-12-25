@@ -32,6 +32,8 @@ export const BASE_SCORES: Readonly<Record<FindingKind, number>> = {
   'invalid-ignore': 50,
   'error-status-ignored': 60,
   'error-status-mishandled': 55,
+  'rate-limit-ignored': 60,
+  'rate-limit-mishandled': 55,
   'malformed-json-mishandled': 50,
 };
 

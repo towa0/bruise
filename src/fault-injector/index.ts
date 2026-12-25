@@ -6,6 +6,7 @@ export type { CallMetadata } from './call-capture.js';
 export { installInjection } from './inject.js';
 export type { InjectedEvent, Injection, InjectionOptions, Injector } from './inject.js';
 export { INJECTORS } from './injectors.js';
+export { RATE_LIMIT_BODY, respondWithRateLimit } from './rate-limit.js';
 export { refuseConnection, refusedConnectionError } from './refused.js';
 export { watchFetchResponse, watchHttpResponse } from './response-use.js';
 export type { ResponseWatch } from './response-use.js';

@@ -14,6 +14,7 @@ export function classifyInjected(observation: InjectedObservation): InjectedVerd
     case 'connection-refused':
       return classifyRefused(observation);
     case 'http-500':
+    case 'http-429':
       return classifyServerError(observation);
     case 'malformed-json':
       return classifyMalformedJson(observation);

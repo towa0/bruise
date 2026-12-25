@@ -102,6 +102,9 @@ describe('fault run on the sample app', () => {
         'src/telemetry.ts trackEvent': 'response-unused',
       });
       expect(serverError.map((entry) => entry.findingKind)).toEqual(['error-status-ignored', null, null, null]);
+      const rateLimit = result.results.filter((entry) => entry.kind === 'http-429');
+      expect(verdicts(rateLimit)).toEqual(verdicts(serverError));
+      expect(rateLimit.map((entry) => entry.findingKind)).toEqual(['rate-limit-ignored', null, null, null]);
       expect(held.map((entry) => entry.tests.map(({ test }) => test.name))).toEqual([
         ['renders a product page for the requested sku'],
         ['posts a ledger entry'],
@@ -111,9 +114,9 @@ describe('fault run on the sample app', () => {
       expect(result.skipped).toEqual([]);
       expect(result.conflicts).toEqual([{ testFile: 'test/notifications.test.ts', patched: ['fetch'] }]);
       expect(result.spentMs).toBeGreaterThan(0);
-      expect(result.timings.faultRuns).toBe(8);
+      expect(result.timings.faultRuns).toBe(12);
       expect(events.map((event) => (event.type === 'site-faulted' ? [event.done, event.total, event.kind] : null))).toEqual(
-        [1, 2, 3, 4, 5, 6, 7, 8].map((done) => [done, 8, done <= 4 ? 'blackhole' : 'http-500']),
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((done) => [done, 12, done <= 4 ? 'blackhole' : done <= 8 ? 'http-500' : 'http-429']),
       );
       expect(result.timings.discoveryMs).toBeGreaterThan(0);
       expect(result.timings.faultRunsMs).toBeGreaterThan(0);
