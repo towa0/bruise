@@ -28,6 +28,12 @@ export function emptySuggestions(intensity: Intensity): SuggestionReport {
   return { entries: [], files: [], budgetMs: SUGGEST_LIMITS[intensity].budgetMs, spentMs: 0 };
 }
 
+/** completed, or budget-exhausted when the slice ran out before every group it could try was tried. */
+export function suggestionsStatus(report: SuggestionReport): 'completed' | 'budget-exhausted' {
+  const ranOut = (entry: { readonly status: string; readonly reason: string | null }): boolean => entry.status === 'not-attempted' && entry.reason === 'budget';
+  return report.entries.some((entry) => ranOut(entry) || (entry.notKilled ?? []).some(ranOut)) ? 'budget-exhausted' : 'completed';
+}
+
 /** The groups of survivors, most severe first; an uncovered mutant has no test to strengthen and is left out. */
 function survivorGroups(groups: readonly FindingGroup[]): SurvivorGroup[] {
   return groups

@@ -3,7 +3,7 @@ import type { FaultFindingKind, FaultKind, FaultVerdictKind, Intensity, MutantSt
 import type { IgnoredFile, ScopeNote } from '../diff-scoper/index.js';
 import type { FileConflict } from '../fault-run/index.js';
 import type { FindingKind, MutationFindingKind, Severity } from '../severity/index.js';
-import type { SuggestionStatus } from '../suggest/index.js';
+import type { NotKilled, SuggestionStatus } from '../suggest/index.js';
 import type { FaultTimings, MutationTimings } from '../timings/index.js';
 
 export type Level = 'poke' | 'prod' | 'shake';
@@ -210,7 +210,10 @@ export interface NotTestedFile {
 export interface ReportedSuggestion {
   readonly groupId: string;
   readonly status: SuggestionStatus;
+  /** The mutants the entry speaks for; for a verified test, the ones it kills. */
   readonly mutantIds: readonly string[];
+  /** On the first verified test of a group: the rest of the group's mutants, which that test does not kill. */
+  readonly notKilled?: readonly NotKilled[];
   readonly file: string;
   /** Where the first of its mutants is. */
   readonly line: number;

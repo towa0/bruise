@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1 (not yet published)
+
+### Fixed
+
+- With `--suggest`, the time spent now includes the suggestions. The header, the Summary box and the JSON `spentMs` used to leave them out. The text report lists a `suggestions` line under Phases, and the JSON `phases` has a `suggestions` entry.
+- A group of survivors that a suggested test kills only in part is shown once, as "kills 2 of 4 mutants here", with the others listed under the test ("2 not killed: passes on mutant (likely equivalent)"). It no longer also appears under "Not suggested". The JSON suggestion lists `killedMutantIds`, `unkilledMutantIds` and `unkilled`.
+
+### Changed
+
+- Suggestions are faster. The functions of one source file are now proven together: one run of the candidate tests, one Stryker run to find which test kills which mutant and one to confirm the final file serve the whole file, where each function used to start Stryker twice. A test is still verified only after the final file passes twice on your code, type-checks and fails on every mutant it claims to kill. If the slice runs out while a file is being proven, the whole file is reported as not attempted, where before the functions finished earlier were kept.
+- `homepage` in `package.json` points to the landing site.
+
 ## 0.2.0 (not yet published)
 
 ### Added

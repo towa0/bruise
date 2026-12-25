@@ -98,12 +98,41 @@ describe('a run with --suggest', () => {
     expect(json.suggestionSummary).toEqual({ verified: 1, rejected: 0, refused: 0, notAttempted: 0, budgetMs: 60_000, spentMs: 30_000 });
   });
 
-  it('keeps the status, the exit code, the findings and the run time of a run without it', async () => {
+  it('keeps the status, the exit code and the findings of a run without it', async () => {
     const plain = await fake(verified).run(changedRepo(), false);
     const suggested = await fake(verified).run(changedRepo(), true);
     expect(plain.suggestions).toBeUndefined();
-    expect([suggested.status, exitCodeOf(suggested), suggested.spentMs]).toEqual([plain.status, exitCodeOf(plain), plain.spentMs]);
+    expect([suggested.status, exitCodeOf(suggested)]).toEqual([plain.status, exitCodeOf(plain)]);
     expect(suggested.findings).toEqual(plain.findings);
+  });
+
+  it('counts the time of the suggestions in the time spent, and leaves the phases as they were', async () => {
+    const plain = await fake(verified).run(changedRepo(), false);
+    const suggested = await fake(verified).run(changedRepo(), true);
+    expect(suggested.spentMs).toBe(plain.spentMs + 30_000);
+    expect(suggested.phases).toEqual(plain.phases);
+    expect(toJsonReport(suggested).spentMs).toBe(plain.spentMs + 30_000);
+  });
+
+  it('counts the time of an engine that fails', async () => {
+    const plain = await fake(verified).run(changedRepo(), false);
+    let clock = 0;
+    const result = await runBruise({
+      cwd: changedRepo().dir,
+      level: 'poke',
+      suggest: true,
+      now: () => clock,
+      deps: {
+        loadVitest,
+        runMutation: () => Promise.resolve(mutationResult({ mutants: [SURVIVOR] })),
+        runFaults: () => Promise.resolve(faultRun()),
+        suggestTests: () => {
+          clock += 7_000;
+          throw new Error('no space left');
+        },
+      },
+    });
+    expect(result.spentMs).toBe(plain.spentMs + 7_000);
   });
 
   it('hands the run\'s progress listener to the engine, and not to one that is not asked for', async () => {

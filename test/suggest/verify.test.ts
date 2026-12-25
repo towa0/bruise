@@ -185,28 +185,48 @@ function twoFunctions(behaviour: Behaviour, budgetMs: number): VerifyRequest {
 /** Like inputOf, for the two-function file: candidate 0 is the input 1 and candidate 1 the input 2. */
 const BOTH: Behaviour = { kills: { m1: [1], m2: [2] } };
 
-describe('a budget that runs out in the middle of a file', () => {
-  // One function takes two candidate runs, two confirming runs and one confirming mutation: 5 steps.
-  it('keeps what was confirmed and leaves only the unfinished function not attempted', async () => {
-    const result = await verifyFile(twoFunctions(BOTH, 8 * STEP_MS));
-    expect(result.verified).toEqual([{ groupId: 'g1', testName: 'returns 2 when n is 1', mutantIds: ['m1'] }]);
-    expect(result.unproven).toMatchObject([{ groupId: 'g2', status: 'not-attempted', reason: 'budget', mutantIds: ['m2'] }]);
-    expect(result.text).toContain('expect(f(1)).toBe(2);');
-    expect(result.text).not.toContain('g(2)');
-  });
-
-  it('proves both when there is time for both', async () => {
-    const result = await verifyFile(twoFunctions(BOTH, 100 * STEP_MS));
+describe('the functions of one file', () => {
+  // All functions share one candidate run, one mutation run, and one confirmation of two plain runs and one mutation run: 5 steps.
+  it('are proven together, with one mutation run to find the kills and one to confirm them', async () => {
+    const calls = { spans: 0, plain: 0 };
+    const base = twoFunctions(BOTH, 100 * STEP_MS);
+    const tools = base.tools as VerifyTools;
+    const counted: VerifyTools = {
+      ...tools,
+      runTestFile: (file, timeoutMs) => {
+        calls.plain += 1;
+        return tools.runTestFile(file, timeoutMs);
+      },
+      runSpans: (sites, file, timeoutMs) => {
+        calls.spans += 1;
+        return tools.runSpans(sites, file, timeoutMs);
+      },
+    };
+    const result = await verifyFile({ ...base, tools: counted });
     expect(result.verified.map((test) => test.mutantIds)).toEqual([['m1'], ['m2']]);
     expect(result.unproven).toEqual([]);
     expect(result.text).toContain('expect(g(2)).toBe(4);');
+    expect(calls).toEqual({ spans: 2, plain: 3 });
   });
 
-  it('keeps a rejection that was reached before the budget ran out', async () => {
-    const result = await verifyFile(twoFunctions({ kills: { m2: [2] } }, 3 * STEP_MS));
+  it('keep a rejection beside a verified test', async () => {
+    const result = await verifyFile(twoFunctions({ kills: { m2: [2] } }, 100 * STEP_MS));
+    expect(result.verified.map((test) => test.mutantIds)).toEqual([['m2']]);
+    expect(result.unproven).toMatchObject([{ groupId: 'g1', status: 'rejected', reason: 'passes-on-mutant' }]);
+  });
+
+  it('are proven with the five steps they need together', async () => {
+    const result = await verifyFile(twoFunctions(BOTH, 5 * STEP_MS + 1));
+    expect(result.verified.map((test) => test.mutantIds)).toEqual([['m1'], ['m2']]);
+  });
+
+  it('are all not attempted when the slice runs out before the proof is done', async () => {
+    const result = await verifyFile(twoFunctions(BOTH, 3 * STEP_MS));
+    expect(result.verified).toEqual([]);
+    expect(result.text).toBeNull();
     expect(result.unproven).toMatchObject([
-      { groupId: 'g1', status: 'rejected', reason: 'passes-on-mutant' },
-      { groupId: 'g2', status: 'not-attempted', reason: 'budget' },
+      { groupId: 'g1', status: 'not-attempted', reason: 'budget', mutantIds: ['m1'] },
+      { groupId: 'g2', status: 'not-attempted', reason: 'budget', mutantIds: ['m2'] },
     ]);
   });
 });

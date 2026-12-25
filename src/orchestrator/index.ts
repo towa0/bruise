@@ -517,8 +517,8 @@ export async function runBruise(options: RunOptions): Promise<RunResult> {
   );
   const { status, statusReason, invalidExcluded } = runStatus({ phases, checked, findings, invalid, skipped, inconclusive, conflicts }, plan.scope.mode);
   const findingGroups = groupFindings(targetRoot, findings);
-  // The run's own time ends here; suggestions have a slice of their own.
-  const spentMs = Math.round(budget.spentMs());
+  // The run's own time ends here; suggestions have a slice of their own, which is added to what was spent.
+  const runSpentMs = Math.round(budget.spentMs());
   const suggested =
     options.suggest === true
       ? await suggestForSurvivors({
@@ -544,7 +544,7 @@ export async function runBruise(options: RunOptions): Promise<RunResult> {
     status,
     statusReason,
     error: null,
-    spentMs,
+    spentMs: runSpentMs + (suggested?.report.spentMs ?? 0),
     ...(suggested === null ? {} : { suggestions: suggested.report }),
     phases,
     checked,

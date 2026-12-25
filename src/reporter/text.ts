@@ -1,6 +1,18 @@
 import { firstErrorLine, otherCallers, PRESETS } from '../core/index.js';
 import type { BaselineEntry } from '../baseline/index.js';
-import { exitCodeOf, LEVELS, type ExitOptions, type Finding, type FindingGroup, type Item, type PhaseReport, type RunResult } from '../orchestrator/index.js';
+import {
+  exitCodeOf,
+  LEVELS,
+  type ExitOptions,
+  type Finding,
+  type FindingGroup,
+  type Item,
+  type PhaseReport,
+  type ReportedSuggestion,
+  type RunResult,
+} from '../orchestrator/index.js';
+import { suggestionsStatus } from '../orchestrator/suggest.js';
+import type { NotKilled } from '../suggest/index.js';
 import { perFaultRunMs, perMutantMs } from '../timings/index.js';
 
 const INDENT = '  ';
@@ -267,16 +279,29 @@ export interface SuggestionLine {
   readonly role: 'plain' | 'good' | 'secondary';
 }
 
+const notKilledCount = (entry: ReportedSuggestion): number => (entry.notKilled ?? []).reduce((sum, left) => sum + left.mutantIds.length, 0);
+
+function notKilledText(left: NotKilled): string {
+  const likelyEquivalent = left.status === 'rejected' && left.reason === 'passes on mutant' ? ' (likely equivalent)' : '';
+  return `${left.mutantIds.length} not killed: ${left.reason}${likelyEquivalent}`;
+}
+
 export function suggestedLines(result: RunResult, options: ReportOptions): SuggestionLine[] {
   const { suggestions } = result;
   const verified = suggestions?.entries.filter((entry) => entry.status === 'verified') ?? [];
   if (suggestions === undefined || verified.length === 0) return [];
   const lines: SuggestionLine[] = [{ text: `${INDENT}${SUGGESTION_CAVEAT}`, role: 'secondary' }];
+  // A group is shown once, however many of its mutants its tests leave alone.
+  const inGroup = (entry: ReportedSuggestion): number =>
+    verified.filter((other) => other.groupId === entry.groupId).reduce((sum, other) => sum + other.mutantIds.length + notKilledCount(other), 0);
   verified.forEach((entry, index) => {
+    const total = inGroup(entry);
+    const kills = total === entry.mutantIds.length ? `kills ${entry.mutators.join(', ')}` : `kills ${entry.mutantIds.length} of ${total} mutants here (${entry.mutators.join(', ')})`;
     lines.push(
-      { text: `${INDENT}${location(entry.file, entry.line, entry.column)} kills ${entry.mutators.join(', ')}`, role: 'plain' },
+      { text: `${INDENT}${location(entry.file, entry.line, entry.column)} ${kills}`, role: 'plain' },
       { text: `${INDENT}${INDENT}${entry.testName ?? ''}`, role: 'good' },
       { text: `${INDENT}${INDENT}${entry.path ?? ''}, copy to ${entry.applyTo ?? ''}`, role: 'secondary' },
+      ...(entry.notKilled ?? []).map((left): SuggestionLine => ({ text: `${INDENT}${INDENT}${notKilledText(left)}`, role: 'secondary' })),
     );
     // The file holds the tests of every entry that names it, so it is printed once, after the last of them.
     if (options.showSuggestions !== true || verified.slice(index + 1).some((later) => later.path === entry.path)) return;
@@ -288,7 +313,9 @@ export function suggestedLines(result: RunResult, options: ReportOptions): Sugge
 
 /** Why each survivor got no suggestion, grouped by the reason like the skipped items. */
 export function notSuggestedLines(result: RunResult): { title: string; lines: string[] } | null {
-  const others = result.suggestions?.entries.filter((entry) => entry.status !== 'verified') ?? [];
+  const entries = result.suggestions?.entries ?? [];
+  const proven = new Set(entries.filter((entry) => entry.status === 'verified').map((entry) => entry.groupId));
+  const others = entries.filter((entry) => entry.status !== 'verified' && !proven.has(entry.groupId));
   if (others.length === 0) return null;
   const groups = new Map<string, typeof others>();
   for (const entry of others) {
@@ -419,6 +446,12 @@ function timingLine(phase: PhaseReport): string | null {
 
 function phaseSection(result: RunResult): string[] {
   if (result.phases.length === 0) return [];
+  const { suggestions } = result;
+  // Without a survivor to try, the slice was never opened and there is nothing to say of it.
+  const slice =
+    suggestions === undefined || suggestions.entries.length === 0
+      ? []
+      : [`${INDENT}suggestions ${suggestionsStatus(suggestions)} ${seconds(suggestions.spentMs)} of ${seconds(suggestions.budgetMs)}`];
   return [
     'Phases:',
     ...result.phases.flatMap((phase) => {
@@ -429,6 +462,7 @@ function phaseSection(result: RunResult): string[] {
         ...(timing === null ? [] : [`${INDENT}${INDENT}${timing}`]),
       ];
     }),
+    ...slice,
   ];
 }
 

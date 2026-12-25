@@ -275,7 +275,7 @@ The Handled section lists each call site and fault kind whose verdict was handle
 
 - `status` and `statusReason`: see [Run status](#run-status); the reason is set for `inconclusive` and `nothing-checkable`
 - `exitCode`, `strict`, `error`
-- `level`, `preset`, `budgetMs`, `spentMs`, `seed`
+- `level`, `preset`, `budgetMs`, `spentMs` (with `--suggest`, including the time the suggestions used), `seed`
 - `git`: base, merge base, head, and whether the tree had uncommitted changes
 - `scope`: changed source and test files, ignored files with their reason, notes
 - `phases`: one entry per phase, with its status, reason, the full error as `detail` when it failed, budget and time spent, and `timings`, where that time went: for mutation, Stryker's start and dry run (`strykerStartMs`, with the dry run's own test time as `dryRunNetMs`), and the time after it over the mutants run (`mutantsMs`, `mutantsRun`, `msPerMutant`); for faults, the discovery run (`discoveryMs`) and the faulted runs that finished (`faultRuns`, `faultRunsMs`, `msPerFaultRun`). The text report shows the same breakdown under Phases.
@@ -313,7 +313,7 @@ scope: {
   notes: { file, line, message }[]
 } | null
 phases: {
-  name: "mutation" | "faults"
+  name: "mutation" | "faults" | "suggestions"   (suggestions only with --suggest)
   status, statusReason, detail, budgetMs, spentMs
   timings: (mutation) { batchesStarted, strykerStartMs, dryRunNetMs, mutantsMs, mutantsRun, msPerMutant }
          | (faults) { discoveryMs, faultRuns, faultRunsMs, msPerFaultRun }
@@ -350,6 +350,9 @@ suggestions: {                  (with --suggest)
   groupId: string
   status: "verified" | "rejected" | "refused" | "not-attempted"
   mutantIds: string[]
+  killedMutantIds: string[]
+  unkilledMutantIds: string[]
+  unkilled: { mutantIds: string[], status, reason, detail }[]
   file: string
   testName: string | null
   path: string | null
@@ -387,7 +390,14 @@ With `--suggest`, `suggestions` has one entry per finding group, status, reason 
 - `reason`: why it is not verified, as the text report shows it; `null` when verified.
 - `detail`: what was seen, such as the compiler's message; `null` when there is no more to say.
 
-`suggestionSummary` counts the entries of each status (`verified`, `rejected`, `refused`, `notAttempted`), and gives `budgetMs`, the slice, and `spentMs`, the time used of it. Neither is part of the report's `budgetMs` and `spentMs`.
+A group with a verified test is one entry, even when the test kills only some of its mutants. For a verified entry:
+
+- `mutantIds` and `killedMutantIds`: the mutants the test kills.
+- `unkilledMutantIds` and `unkilled`: the other mutants of the group, which the test leaves alone, each set with its `status`, `reason` and `detail`. A mutant that no input tells apart from the original is `rejected` with `passes on mutant`, which usually means it is equivalent. They are not entries of their own.
+
+For an entry that is not verified, `killedMutantIds` and `unkilled` are empty and `unkilledMutantIds` equals `mutantIds`. The text report says "kills 2 of 4 mutants here" and lists the rest under the test; "Not suggested" counts only groups with no verified test.
+
+`suggestionSummary` counts the entries of each status (`verified`, `rejected`, `refused`, `notAttempted`), and gives `budgetMs`, the slice, and `spentMs`, the time used of it. The slice is not part of the report's `budgetMs`, which stays the run's own; the report's `spentMs` includes the time the suggestions used. `phases` has a `suggestions` entry for the slice, with its status (`completed`, or `budget-exhausted` when the time ran out first), `budgetMs` and `spentMs`. It does not change the run's status.
 
 The plan's JSON, with `--suggest`, has `suggestions`: `budgetMs` (the upper bound), `maxGroups`, `estimateMs`, `msPerGroup` and `calibrated`.
 

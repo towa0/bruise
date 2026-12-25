@@ -426,28 +426,29 @@ export async function verifyFile(request: VerifyRequest): Promise<VerifyResult> 
     }
   };
 
-  let outOfBudget = false;
   try {
+    // Every function is probed first, then all of them are proven together: one candidate run, one mutation run to
+    // find what kills what and one confirmation serve the whole file, where each of them costs a Stryker start.
+    const functions: TargetFunction[] = [];
     for await (const batch of request.functions) {
-      const members = batch.mutants.map((mutant) => ({ ...mutant, fn: batch.fn }));
-      const own = casesOf(batch, request.style, cases.length, names);
-      all.push(...members);
-      cases.push(...own);
-      if (!outOfBudget) {
-        try {
-          await prove(members, own);
-          finished.add(batch.fn);
-        } catch (error) {
-          if (error instanceof OutOfBudget) {
-            outOfBudget = true;
-          } else {
-            broken.set(batch.fn, error instanceof Broken ? error.failure : { reason: 'runtime-error', detail: error instanceof Error ? error.message : String(error) });
-            finished.add(batch.fn);
-          }
+      all.push(...batch.mutants.map((mutant) => ({ ...mutant, fn: batch.fn })));
+      cases.push(...casesOf(batch, request.style, cases.length, names));
+      functions.push(batch.fn);
+    }
+    try {
+      await prove(all, cases);
+      for (const fn of functions) finished.add(fn);
+    } catch (error) {
+      // Out of budget leaves every function unfinished, so that each is reported as not attempted.
+      if (!(error instanceof OutOfBudget)) {
+        const failure = error instanceof Broken ? error.failure : { reason: 'runtime-error' as const, detail: error instanceof Error ? error.message : String(error) };
+        for (const fn of functions) {
+          broken.set(fn, failure);
+          finished.add(fn);
         }
       }
-      request.onFunction?.(batch.fn);
     }
+    for (const fn of functions) request.onFunction?.(fn);
   } finally {
     fs.rmSync(testFile, { force: true });
   }

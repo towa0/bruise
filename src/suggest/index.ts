@@ -39,10 +39,21 @@ export interface SurvivorGroup {
   readonly mutants: readonly TargetMutant[];
 }
 
+/** Mutants of a group with a verified test that the test does not kill, and why. */
+export interface NotKilled {
+  readonly mutantIds: readonly string[];
+  readonly status: Exclude<SuggestionStatus, 'verified'>;
+  readonly reason: string;
+  readonly detail: string | null;
+}
+
 export interface Suggestion {
   readonly groupId: string;
   readonly status: SuggestionStatus;
+  /** The mutants the entry speaks for; for a verified test, the ones it kills. */
   readonly mutantIds: readonly string[];
+  /** On the first verified test of a group: the rest of the group's mutants. */
+  readonly notKilled?: readonly NotKilled[];
   readonly file: string;
   readonly testName: string | null;
   /** Repo-relative path the suggestion is meant to be copied to. */
@@ -115,15 +126,31 @@ function unverified(member: VerifyMutant, status: SuggestionStatus, reason: stri
   return { groupId: member.groupId, status, mutantIds: [member.mutant.id], file: member.mutant.file, testName: null, applyTo: null, reason, detail };
 }
 
-/** One entry per group, status and reason, listing every mutant it speaks for. */
-function merge(suggestions: readonly Suggestion[]): Suggestion[] {
+/**
+ * One entry per group, status and reason, listing every mutant it speaks for. What a group with a verified test
+ * did not get killed is not an entry of its own: it is listed on the group's first test.
+ */
+export function mergeSuggestions(suggestions: readonly Suggestion[]): Suggestion[] {
   const merged = new Map<string, Suggestion>();
   for (const suggestion of suggestions) {
     const key = JSON.stringify([suggestion.groupId, suggestion.status, suggestion.testName, suggestion.applyTo, suggestion.reason]);
     const kept = merged.get(key);
     merged.set(key, kept === undefined ? suggestion : { ...kept, mutantIds: [...kept.mutantIds, ...suggestion.mutantIds] });
   }
-  return [...merged.values()];
+  const entries = [...merged.values()];
+  const owner = new Map<string, Suggestion>();
+  for (const entry of entries) if (entry.status === 'verified' && !owner.has(entry.groupId)) owner.set(entry.groupId, entry);
+  const left = new Map<Suggestion, NotKilled[]>();
+  for (const entry of entries) {
+    const first = owner.get(entry.groupId);
+    if (entry.status === 'verified' || first === undefined) continue;
+    left.set(first, [...(left.get(first) ?? []), { mutantIds: entry.mutantIds, status: entry.status, reason: entry.reason ?? '', detail: entry.detail }]);
+  }
+  return entries.flatMap((entry) => {
+    if (entry.status !== 'verified') return owner.has(entry.groupId) ? [] : [entry];
+    const notKilled = left.get(entry);
+    return [notKilled === undefined ? entry : { ...entry, notKilled }];
+  });
 }
 
 /**
@@ -265,7 +292,7 @@ export async function suggestTests(request: SuggestRequest): Promise<SuggestResu
   const budget = startBudget(limits.budgetMs, request.now);
   const suggestions: Suggestion[] = [];
   const files: SuggestionFile[] = [];
-  const result = (): SuggestResult => ({ suggestions: merge(suggestions), files, budgetMs: limits.budgetMs, spentMs: Math.round(budget.spentMs()) });
+  const result = (): SuggestResult => ({ suggestions: mergeSuggestions(suggestions), files, budgetMs: limits.budgetMs, spentMs: Math.round(budget.spentMs()) });
   const members = (groups: readonly SurvivorGroup[]): VerifyMutant[] => groups.flatMap(({ groupId, mutants }) => mutants.map((mutant) => ({ groupId, mutant })));
 
   if (request.groups.length === 0) return result();

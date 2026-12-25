@@ -1,6 +1,7 @@
 import type { BaselineEntry } from '../baseline/index.js';
 import { PRESETS, type FaultKind } from '../core/index.js';
 import { findingId } from '../orchestrator/findings.js';
+import { suggestionsStatus } from '../orchestrator/suggest.js';
 import { perFaultRunMs, perMutantMs } from '../timings/index.js';
 import {
   exitCodeOf,
@@ -20,8 +21,14 @@ export const SCHEMA_VERSION = 1;
 export interface JsonSuggestion {
   readonly groupId: string;
   readonly status: 'verified' | 'rejected' | 'refused' | 'not-attempted';
-  /** The ids of the findings this speaks for. */
+  /** The ids of the findings this speaks for; for a verified test, the ones it kills. */
   readonly mutantIds: readonly string[];
+  /** The mutants the test kills; empty unless verified. */
+  readonly killedMutantIds: readonly string[];
+  /** For a verified test, the other mutants of its group that it does not kill; otherwise every mutant of the entry. */
+  readonly unkilledMutantIds: readonly string[];
+  /** Why the verified test leaves those mutants alone; empty unless verified. */
+  readonly unkilled: readonly { readonly mutantIds: readonly string[]; readonly status: 'rejected' | 'refused' | 'not-attempted'; readonly reason: string; readonly detail: string | null }[];
   readonly file: string;
   readonly testName: string | null;
   /** The suggestion file; null unless verified. */
@@ -127,7 +134,8 @@ export interface JsonItem {
 }
 
 export interface JsonPhase {
-  readonly name: PhaseReport['name'];
+  /** suggestions only with --suggest, and not part of the run's status. */
+  readonly name: PhaseReport['name'] | 'suggestions';
   readonly status: PhaseReport['status'];
   readonly statusReason: string | null;
   /** The full error of a failed phase, such as its stack; null otherwise. */
@@ -242,10 +250,13 @@ export interface JsonReport {
 function suggestionFields(report: NonNullable<RunResult['suggestions']>): Required<Pick<JsonReport, 'suggestions' | 'suggestionSummary'>> {
   const count = (status: JsonSuggestion['status']): number => report.entries.filter((entry) => entry.status === status).length;
   return {
-    suggestions: report.entries.map(({ groupId, status, mutantIds, file, testName, path, applyTo, reason, detail }) => ({
+    suggestions: report.entries.map(({ groupId, status, mutantIds, notKilled, file, testName, path, applyTo, reason, detail }) => ({
       groupId,
       status,
       mutantIds: [...mutantIds],
+      killedMutantIds: status === 'verified' ? [...mutantIds] : [],
+      unkilledMutantIds: status === 'verified' ? (notKilled ?? []).flatMap((left) => left.mutantIds) : [...mutantIds],
+      unkilled: (notKilled ?? []).map(({ mutantIds: ids, status: why, reason: text, detail: more }) => ({ mutantIds: [...ids], status: why, reason: text, detail: more })),
       file,
       testName,
       path,
@@ -262,6 +273,22 @@ function suggestionFields(report: NonNullable<RunResult['suggestions']>): Requir
       spentMs: Math.round(report.spentMs),
     },
   };
+}
+
+/** The slice of the suggestions beside the run's phases, once any survivor was tried or turned away. */
+function suggestionsPhase({ suggestions }: RunResult): JsonPhase[] {
+  if (suggestions === undefined || suggestions.entries.length === 0) return [];
+  return [
+    {
+      name: 'suggestions',
+      status: suggestionsStatus(suggestions),
+      statusReason: null,
+      detail: null,
+      budgetMs: Math.round(suggestions.budgetMs),
+      spentMs: Math.round(suggestions.spentMs),
+      timings: null,
+    },
+  ];
 }
 
 function severityFields({ score, level, base, prior }: Finding['severity']): JsonFinding['severity'] {
@@ -368,15 +395,18 @@ export function toJsonReport(result: RunResult, options: ExitOptions = {}): Json
             ignoredFiles: scope.ignoredFiles.map(({ file, reason }) => ({ file, reason })),
             notes: scope.notes.map(({ file, line, message }) => ({ file, line, message })),
           },
-    phases: result.phases.map(({ name, status, statusReason, detail, budgetMs, spentMs, timings }) => ({
-      name,
-      status,
-      statusReason,
-      detail: detail ?? null,
-      budgetMs: Math.round(budgetMs),
-      spentMs: Math.round(spentMs),
-      timings: phaseTimings(timings),
-    })),
+    phases: [
+      ...result.phases.map(({ name, status, statusReason, detail, budgetMs, spentMs, timings }): JsonPhase => ({
+        name,
+        status,
+        statusReason,
+        detail: detail ?? null,
+        budgetMs: Math.round(budgetMs),
+        spentMs: Math.round(spentMs),
+        timings: phaseTimings(timings),
+      })),
+      ...suggestionsPhase(result),
+    ],
     findings: result.findings.map((entry) => ({
       ...(result.suggestions === undefined ? {} : { id: findingId(entry) }),
       ...finding(entry, groupIds.get(entry) ?? null),
