@@ -190,6 +190,8 @@ function bySeverity(a: Finding, b: Finding): number {
     a.line - b.line ||
     a.column - b.column ||
     compareText(a.source, b.source) ||
+    // For one call, the more general error-status findings go above the 429 ones.
+    Number(a.kind.startsWith('rate-limit')) - Number(b.kind.startsWith('rate-limit')) ||
     compareText(a.message, b.message)
   );
 }

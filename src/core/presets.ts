@@ -86,7 +86,7 @@ export const PRESETS: Readonly<Record<Intensity, Preset>> = {
     maxBatches: 2,
     estimatedMutantsPerLine: 2,
     maxFaultedCallSites: 8,
-    faultKinds: ['blackhole', 'http-500'],
+    faultKinds: ['blackhole', 'http-500', 'http-429'],
     testsPerCallSite: 2,
   },
   3: {
@@ -101,7 +101,7 @@ export const PRESETS: Readonly<Record<Intensity, Preset>> = {
     maxBatches: 3,
     estimatedMutantsPerLine: 3,
     maxFaultedCallSites: 20,
-    faultKinds: ['blackhole', 'http-500', 'malformed-json', 'connection-refused'],
+    faultKinds: ['blackhole', 'http-500', 'malformed-json', 'connection-refused', 'http-429'],
     testsPerCallSite: 3,
   },
 };

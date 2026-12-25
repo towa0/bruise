@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 (not yet published)
+
+Upgrading can produce new findings and exit code 1 on code that passed before.
+
+### Added
+
+- The `http-429` fault kind, at Prod and Shake, last in the run order: each call to the site gets `429 Too Many Requests` with `Retry-After: 1`. It reports `rate-limit-ignored` and `rate-limit-mishandled`. The JSON report's `schemaVersion` stays 1.
+
 ## 0.2.1 (not yet published)
 
 ### Fixed

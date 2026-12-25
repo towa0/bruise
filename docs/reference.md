@@ -79,7 +79,7 @@ The exit code is 0 whenever the plan could be computed, and 2 when it could not:
 | Static mutants (module-level constants) | skipped | skipped | tested when at most 20 lines are in scope |
 | Call sites faulted, at most | 3 | 8 | 20 |
 | Tests run per call site, at most | 1 | 2 | 3 |
-| Fault kinds, in run order | black hole | black hole, http-500 | black hole, http-500, malformed-json, connection refused |
+| Fault kinds, in run order | black hole | black hole, http-500, http-429 | black hole, http-500, malformed-json, connection refused, http-429 |
 
 The mutation phase runs first. The fault phase gets whatever budget is left, including time the mutation phase did not use. A phase with nothing in scope gives its whole share to the other one. Call sites and mutation batches are ordered by a severity prior based on file and function names (payments, auth, storage and similar), so the most sensitive code is checked first when the budget is tight.
 
@@ -195,6 +195,15 @@ HTTP 500: each call to the site gets a `500 Internal Server Error` response with
 | `error-status-mishandled` (finding, base 55) | The code parsed the body of the 500 response as JSON after reading the status, and the parse error escaped: it failed the test or went unhandled. |
 | handled | The code checked the status, or did not use the response at all, and nothing from the 500 response escaped: the test passed, failed on its own check, or failed on an error the code raised itself, such as `throw new Error('request failed with 500')` after `if (!res.ok)`. The reason names which. |
 | inconclusive | No call got the response, the response never reached the code, or the test failed on an error that cannot be attributed; listed with the reason. |
+
+HTTP 429: each call to the site gets a `429 Too Many Requests` response with the header `Retry-After: 1` and the short body `Too Many Requests`. Every attempt gets it, so a retry is rate limited again. bruise watches the response as it does for HTTP 500.
+
+| Result | Meaning |
+| --- | --- |
+| `rate-limit-ignored` (finding, base 60) | The code read the body of the 429 response before it checked the status, so it treated the error as a success. |
+| `rate-limit-mishandled` (finding, base 55) | The code parsed the body of the 429 response as JSON after reading the status, and the parse error escaped: it failed the test or went unhandled. |
+| handled | The code checked the status, or did not use the response at all, and nothing from the 429 response escaped. The reason names how the test ended. |
+| inconclusive | No call got the response, the response never reached the code, or the test failed on an error that cannot be attributed, such as Vitest's own timeout while the code is still retrying; listed with the reason. |
 
 Malformed JSON: each call to the site gets a `200` response with `content-type: application/json` and the body `{"bruise-malformed-json":`, which no JSON parser accepts. bruise counts a parse when `JSON.parse` is handed exactly that body, which covers `response.json()`, `JSON.parse(await response.text())` and an `http` body parsed by hand.
 
