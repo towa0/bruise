@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (not yet published)
+## 0.3.0 (2026-12-27)
 
 Upgrading can produce new findings and exit code 1 on code that passed before.
 
