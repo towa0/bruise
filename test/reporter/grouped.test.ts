@@ -105,6 +105,56 @@ describe('grouped survivors in the text report', () => {
   });
 });
 
+describe('a response read before its status check', () => {
+  const ignored500 = faultFinding({ kind: 'error-status-ignored', message: 'read the 500 body', severity: { score: 60, level: 'medium', base: 60, prior: 0 } });
+  const ignored429 = faultFinding({ kind: 'rate-limit-ignored', message: 'read the 429 body', severity: ignored500.severity });
+  const also = '    also rate-limit-ignored: the same under a 429 response';
+  const pair = runResult({ findings: [ignored500, ignored429] });
+  const entries = (text: string) => text.split('src/clients/ledger.ts:12:20').length - 1;
+
+  it('is one entry headed by the 500 finding, in both reports', () => {
+    for (const text of [renderText(pair), renderFancyText(pair, {}, PLAIN, 100)]) {
+      expect(text).toContain('error-status-ignored: read the 500 body');
+      expect(text).toContain(also);
+      expect(text).not.toContain('read the 429 body');
+      expect(entries(text)).toBe(1);
+      expect(text).not.toContain('shows each mutant');
+    }
+    expect(renderText(pair)).toContain('Result: 2 findings (exit 1)');
+  });
+
+  it('is two entries with allFindings', () => {
+    for (const text of [renderText(pair, { allFindings: true }), renderFancyText(pair, { allFindings: true }, PLAIN, 100)]) {
+      expect(text).toContain('read the 429 body');
+      expect(entries(text)).toBe(2);
+      expect(text).not.toContain('also rate-limit-ignored');
+    }
+  });
+
+  it('shows one of the two on its own as any finding', () => {
+    for (const only of [ignored500, ignored429]) {
+      const text = renderText(runResult({ findings: [only] }));
+      expect(text).toContain(`${only.kind}: ${only.message}`);
+      expect(text).not.toContain('also rate-limit-ignored');
+    }
+  });
+
+  it('leaves findings of different calls apart', () => {
+    const elsewhere = { ...ignored429, column: ignored429.column + 1 };
+    const text = renderText(runResult({ findings: [ignored500, elsewhere] }));
+    expect(text).toContain('read the 429 body');
+    expect(text).not.toContain('also rate-limit-ignored');
+  });
+
+  it('counts the pair as one entry toward the cap and two findings in what is hidden', () => {
+    const others = Array.from({ length: 19 }, (_, index) => faultFinding({ line: index + 100 }));
+    const extra = faultFinding({ line: 200 });
+    expect(renderText(runResult({ findings: [ignored500, ignored429, ...others] }))).not.toContain('not shown');
+    expect(renderText(runResult({ findings: [ignored500, ignored429, ...others, extra] }))).toContain('1 more finding not shown');
+    expect(renderText(runResult({ findings: [...others, extra, ignored500, ignored429] }))).toContain('2 more findings not shown');
+  });
+});
+
 describe('grouped survivors in the JSON report', () => {
   it('keeps every finding, gives each mutant one its group id, and lists the groups', () => {
     const report = toJsonReport(grouped());
