@@ -128,6 +128,7 @@
           <li class="kind" data-min="1">http-500</li>
           <li class="kind" data-min="2">malformed-json</li>
           <li class="kind" data-min="2">connection refused</li>
+          <li class="kind" data-min="1">http-429</li>
         </ul>
       </div>
       <p class="note">Values from the preset table in the README. <code>--plan</code> prints the real mutant count and a time estimate for your diff.</p>
@@ -246,11 +247,11 @@
   <p class="caveat reveal"><strong>It pins what the code does now.</strong> The expected value is whatever your code returned. If the code has a bug, the test asserts the bug. Check that the expected value is what you want.</p>
   <div class="cards sug-cards">
     <article class="card reveal">
-      <p class="card-tag">rejected, passes on mutant</p>
+      <p class="card-tag">kills 1 of 3 mutants here</p>
       <h3>It does not guess.</h3>
-      <p>In the same run, <code>orderTotal &gt; 0</code> turned into <code>&gt;= 0</code> survived too. The line already needs <code>orderTotal &gt;= 120</code>, so no input tells the two apart, and bruise shows no test for it.</p>
-      <pre class="mini" aria-label="Report lines">rejected: passes on mutant (1 item)
-  src/discount.ts:2</pre>
+      <p>Two more mutants survived: <code>orderTotal &gt; 0</code> turned into <code>true</code>, and into <code>orderTotal &gt;= 0</code>. The line already needs <code>orderTotal &gt;= 120</code>, so no input tells either apart, and bruise shows no test for them.</p>
+      <pre class="mini" aria-label="Report lines">src/discount.ts:2:25 kills 1 of 3 mutants here (EqualityOperator)
+  2 not killed: passes on mutant (likely equivalent)</pre>
     </article>
     <article class="card card-blue reveal">
       <p class="card-tag">refused, calls fetch</p>
@@ -274,6 +275,7 @@
         <input type="radio" name="fk" id="fk-500" value="http-500"><label for="fk-500">http 500</label>
         <input type="radio" name="fk" id="fk-json" value="malformed-json"><label for="fk-json">malformed json</label>
         <input type="radio" name="fk" id="fk-ref" value="connection-refused"><label for="fk-ref">connection refused</label>
+        <input type="radio" name="fk" id="fk-429" value="http-429"><label for="fk-429">http 429</label>
       </fieldset>
       <fieldset class="chips" id="fault-style">
         <legend>The call</legend>

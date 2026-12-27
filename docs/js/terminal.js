@@ -10,6 +10,7 @@ const S = (text, role = '') => [text, role];
 
 const PHASES = [
   { title: '== Mutation phase, budget 209.6 s ==', total: MUTANTS_TOTAL, unit: 'mutants', step: 3 },
+  { title: '== Fault phase, budget 268.4 s ==', total: 3, unit: 'runs', step: 1, waiting: 'discovering call sites' },
   { title: '== Suggestions, budget 120.0 s ==', total: FUNCTIONS_TOTAL, unit: 'functions', step: 1, waiting: 'copying the project and probing' },
 ];
 
@@ -18,6 +19,7 @@ const SUMMARY = [
   [S('Mutants  '), S('killed 7', 't-good'), S(', '), S('survived 8', 't-brand'), S(', '), S('invalid 7 (excluded)', 't-warn'), S(', not tested 0')],
   [S('Faults   blackhole: '), S('handled 1', 't-good'), S(', findings 0, inconclusive 0')],
   [S('         http-500: handled 0, '), S('findings 1', 't-brand'), S(', inconclusive 0')],
+  [S('         http-429: handled 0, '), S('findings 1', 't-brand'), S(', inconclusive 0')],
   [S('Time     25.5 s of budget 300.0 s + 120.0 s suggestions')],
 ];
 
@@ -57,6 +59,7 @@ const REPORT = [
   [S('src/clients/inventory.ts:7:28', 't-bold'), S(' '), S('[medium 60]', 't-medium'), S(' in checkStock')],
   [S('    error-status-ignored: the code consumed the body of the 500 response before checking res.ok or res.status', 't-dim')],
   [S('    faulted with http-500 under: test/product-page.test.ts > renders a product page for the requested sku', 't-dim')],
+  [S('    also rate-limit-ignored: the same under a 429 response', 't-dim')],
   [S('src/clients/inventory.ts:9:41', 't-bold'), S(' '), S('[medium 55]', 't-medium')],
   [S('    survived: MethodExpression mutant survived every test that covers it: Math.min(0, body.quantity)', 't-dim')],
   [S('src/discount.ts:2:7', 't-bold'), S(' '), S('[medium 55]', 't-medium'), S(' 3 mutants survived here')],
@@ -69,23 +72,22 @@ const REPORT = [
   [],
   [S('Suggested tests (verified):', 't-title')],
   [S('  pins what the code does now; check the expected value is what you want', 't-dim')],
-  [S('  src/discount.ts:2:25 kills EqualityOperator')],
+  [S('  src/discount.ts:2:25 kills 1 of 3 mutants here (EqualityOperator)')],
   [S('    returns 10 when orderTotal is 120', 't-good')],
   [S('    .bruise/suggestions/src/discount.bruise.suggestion.ts, copy to test/discount.bruise.test.ts', 't-dim')],
+  [S('    2 not killed: passes on mutant (likely equivalent)', 't-dim')],
   ...CODE.map((line) => [S(line === '' ? '' : `      ${line}`)]),
   [],
-  [S('Not suggested (2):', 't-title')],
+  [S('Not suggested (1):', 't-title')],
   [S('  refused: the code calls fetch or http (1 item)', 't-dim')],
   [S('    src/clients/inventory.ts:9', 't-dim')],
-  [S('  rejected: passes on mutant (1 item)', 't-dim')],
-  [S('    src/discount.ts:2', 't-dim')],
   [],
   [S('Handled (1):', 't-title')],
   [S('  src/clients/inventory.ts:7:28 in checkStock, blackhole: ', 't-dim'), S('handled-timeout', 't-good'), S(', test passed', 't-dim')],
   [],
 ];
 
-const RESULT = [[S('Result: 9 findings, coverage complete, 7 invalid mutants excluded (exit 1)', 't-brand t-bold')]];
+const RESULT = [[S('Result: 10 findings, coverage complete, 7 invalid mutants excluded (exit 1)', 't-brand t-bold')]];
 
 function render(segments) {
   const line = document.createElement('span');
@@ -106,7 +108,7 @@ function render(segments) {
 }
 
 function header() {
-  return [render([S('$ ', 't-dim'), S(PROMPT)]), render([S('bruise 0.2.0', 't-title'), S('  find the soft spots in your tests', 't-dim')]), render([])];
+  return [render([S('$ ', 't-dim'), S(PROMPT)]), render([S('bruise 0.3.0', 't-title'), S('  find the soft spots in your tests', 't-dim')]), render([])];
 }
 
 function status(phase, done, tick) {
