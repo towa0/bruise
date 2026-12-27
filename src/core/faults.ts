@@ -8,6 +8,8 @@ export const FINDING_FAULT_KIND: Readonly<Record<FaultFindingKind, FaultKind>> =
   'refusal-mishandled': 'connection-refused',
   'error-status-ignored': 'http-500',
   'error-status-mishandled': 'http-500',
+  'rate-limit-ignored': 'http-429',
+  'rate-limit-mishandled': 'http-429',
   'malformed-json-mishandled': 'malformed-json',
 };
 

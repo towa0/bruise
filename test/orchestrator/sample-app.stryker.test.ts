@@ -50,6 +50,7 @@ it(
       ['hang-no-timeout', 'blackhole', 'src/clients/ledger.ts', 'postLedgerEntry'],
       ['hang-no-timeout', 'blackhole', 'src/clients/profile.ts', 'fetchProfile'],
       ['error-status-ignored', 'http-500', 'src/clients/inventory.ts', 'checkStock'],
+      ['rate-limit-ignored', 'http-429', 'src/clients/inventory.ts', 'checkStock'],
       ['fire-and-forget', 'blackhole', 'src/telemetry.ts', 'trackEvent'],
     ]);
     for (const finding of faults) expect(finding.fault?.reachedFrom).toEqual([`${finding.file} ${finding.functionName}`]);

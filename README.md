@@ -24,7 +24,7 @@ npx bruise run --level poke
 
 | Do the tests catch bugs in the changed code? | Does the changed code survive a dependency that fails? |
 | --- | --- |
-| It mutates the changed lines with Stryker and reports the mutants the tests let through. | It faults the outgoing `fetch`, `http` and `https` calls the changed code makes, one fault kind at a time, and reports calls that hang, mishandle the failure or are never awaited. The fault kinds are a server that never answers (the black hole), a 500 response, a 200 response whose JSON body is malformed, and a refused connection; see [Fault kinds](https://github.com/towa0/bruise/blob/main/docs/reference.md#fault-kinds). |
+| It mutates the changed lines with Stryker and reports the mutants the tests let through. | It faults the outgoing `fetch`, `http` and `https` calls the changed code makes, one fault kind at a time, and reports calls that hang, mishandle the failure or are never awaited. The fault kinds are a server that never answers (the black hole), a 500 response, a 200 response whose JSON body is malformed, a refused connection, and a 429 response with `Retry-After`; see [Fault kinds](https://github.com/towa0/bruise/blob/main/docs/reference.md#fault-kinds). |
 
 ## Only what you changed
 
@@ -33,7 +33,7 @@ It runs within a fixed time budget and reports only what the diff touched. The d
 | | Poke | Prod | Shake |
 | --- | --- | --- | --- |
 | Budget | 2 min | 5 min | 10 min |
-| Fault kinds, in run order | black hole | black hole, http-500 | black hole, http-500, malformed-json, connection refused |
+| Fault kinds, in run order | black hole | black hole, http-500, http-429 | black hole, http-500, malformed-json, connection refused, http-429 |
 
 Mutants that survived in one statement are listed as one finding, with the mutators and an example; `--all-findings` lists each, and `--json` always does.
 
@@ -104,7 +104,7 @@ npx bruise run --level shake --strict --cwd packages/api
 - A test that catches the fault's error itself, for example with `expect(...).rejects`, and then fails its own assertion counts as the test's own check, so the site is handled even though the fault reached the test.
 - Code that catches the fault's error and throws the same object again counts as letting it escape, so the site is a finding even if the code logged or otherwise dealt with it first.
 - Under `malformed-json`, a parse is seen through the global `JSON.parse`. A parser that does not go through it, such as a streaming JSON library, leaves the site inconclusive.
-- Under `http-500`, a status read counts once it happens; a body read before it makes the finding even when the status is checked later. A body read with `read()` alone, without a `readable` listener, is not seen. What the code does with the response after its test body ended is not seen.
+- Under `http-500` and `http-429`, a status read counts once it happens; a body read before it makes the finding even when the status is checked later. A body read with `read()` alone, without a `readable` listener, is not seen. What the code does with the response after its test body ended is not seen.
 - A test file that replaces `fetch` or the `http` entry points itself, for example with a mock library, prevents faulting for the calls made under it. It is reported as a conflict.
 - Concurrent tests that reach the same call site are inconclusive, because a held request cannot be attributed to one of them.
 - The first call made after the fault deadline has released a test is inconclusive.

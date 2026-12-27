@@ -13,6 +13,7 @@ const FAULT_ERRORS: Readonly<Record<FaultKind, string>> = {
   blackhole: 'the abort error',
   'connection-refused': "the refused connection's error",
   'http-500': 'an error from the 500 response',
+  'http-429': 'an error from the 429 response',
   'malformed-json': 'the JSON parse error',
 };
 

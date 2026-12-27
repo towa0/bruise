@@ -470,6 +470,20 @@ describe('findings', () => {
     expect(exits(result)).toEqual([1, 1]);
   });
 
+  it('ranks error-status-ignored above rate-limit-ignored for the same call at equal score', async () => {
+    const repo = changedRepo();
+    const ignored = (kind: 'http-500' | 'http-429', findingKind: 'error-status-ignored' | 'rate-limit-ignored', status: number) =>
+      siteResult({ kind, verdict: 'status-ignored', findingKind, reason: `the code consumed the body of the ${status} response` });
+    const run = harness(repo, {
+      runFaults: () =>
+        Promise.resolve(
+          faultRun({ results: [ignored('http-429', 'rate-limit-ignored', 429), ignored('http-500', 'error-status-ignored', 500)] }),
+        ),
+    });
+    const result = await runBruise(run.options({ level: 'shake' }));
+    expect(result.findings.map((finding) => finding.kind)).toEqual(['error-status-ignored', 'rate-limit-ignored']);
+  });
+
   it('exits 0 when everything in scope was checked and nothing was found', async () => {
     const repo = changedRepo();
     const run = harness(repo, {
@@ -792,6 +806,8 @@ describe('fault kinds', () => {
     ['connection-refused', 'refusal-mishandled', 'refusal-mishandled'],
     ['http-500', 'status-ignored', 'error-status-ignored'],
     ['http-500', 'status-mishandled', 'error-status-mishandled'],
+    ['http-429', 'status-ignored', 'rate-limit-ignored'],
+    ['http-429', 'status-mishandled', 'rate-limit-mishandled'],
     ['malformed-json', 'parse-mishandled', 'malformed-json-mishandled'],
   ] as const)('sets aside a %s finding (%s) under an ignore comment or a baseline entry like any other', async (kind, verdict, findingKind) => {
     const comment = '  // bruise-ignore: the caller retries the whole job\n';

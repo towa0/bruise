@@ -2,7 +2,7 @@ export type Intensity = 1 | 2 | 3;
 
 export type ScopeMode = 'changed-lines' | 'enclosing-functions';
 
-export type FaultKind = 'blackhole' | 'http-500' | 'malformed-json' | 'connection-refused';
+export type FaultKind = 'blackhole' | 'http-500' | 'malformed-json' | 'connection-refused' | 'http-429';
 
 export type ScopeKind = 'changed' | 'enclosing-function' | 'deletion-expanded' | 'test-boundary';
 
@@ -93,6 +93,8 @@ export type FaultFindingKind =
   | 'refusal-mishandled'
   | 'error-status-ignored'
   | 'error-status-mishandled'
+  | 'rate-limit-ignored'
+  | 'rate-limit-mishandled'
   | 'malformed-json-mishandled';
 
 export interface BlackHoleVerdict {
