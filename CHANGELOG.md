@@ -8,6 +8,10 @@ Upgrading can produce new findings and exit code 1 on code that passed before.
 
 - The `http-429` fault kind, at Prod and Shake, last in the run order: each call to the site gets `429 Too Many Requests` with `Retry-After: 1`. It reports `rate-limit-ignored` and `rate-limit-mishandled`. The JSON report's `schemaVersion` stays 1.
 
+### Changed
+
+- The text and terminal reports list `error-status-ignored` and `rate-limit-ignored` for the same call as one entry; `--all-findings` lists both. Counts, the JSON report and exit codes are unchanged.
+
 ## 0.2.1 (2026-12-26)
 
 ### Fixed

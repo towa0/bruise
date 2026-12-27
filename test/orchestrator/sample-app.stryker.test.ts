@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { runFaults } from '../../src/fault-run/index.js';
 import { exitCodeOf, runBruise } from '../../src/orchestrator/index.js';
+import { renderText } from '../../src/reporter/index.js';
 import { runMutation } from '../../src/stryker-adapter/index.js';
 import { createSampleApp, history, type SampleApp } from '../helpers/sample-app.js';
 
@@ -54,6 +55,17 @@ it(
       ['fire-and-forget', 'blackhole', 'src/telemetry.ts', 'trackEvent'],
     ]);
     for (const finding of faults) expect(finding.fault?.reachedFrom).toEqual([`${finding.file} ${finding.functionName}`]);
+    const text = renderText(result);
+    expect(text).toContain(
+      [
+        ' in checkStock',
+        '    error-status-ignored: the code consumed the body of the 500 response before checking res.ok or res.status',
+        '    faulted with http-500 under: test/product-page.test.ts > renders a product page for the requested sku',
+        '    also rate-limit-ignored: the same under a 429 response',
+      ].join('\n'),
+    );
+    expect(text.match(/rate-limit-ignored/g)).toHaveLength(1);
+    expect(text).toContain(`Result: ${result.findings.length} findings,`);
     const handled = result.faultSites.filter((entry) => entry.outcome === 'handled' && entry.faultKind === 'http-500');
     expect(handled.map((entry) => [entry.functionName, entry.verdict, entry.summary])).toEqual([
       ['postLedgerEntry', 'status-checked', 'test failed its own check'],

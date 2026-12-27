@@ -208,10 +208,12 @@ export function findingDetails(finding: Finding): string[] {
   return lines;
 }
 
-/** One entry of the findings list: a finding, or a group of more than one listed as one. */
+/** One entry of the findings list: a finding, or more than one listed as one. */
 export interface FindingEntry {
   readonly finding: Finding;
   readonly group: FindingGroup | null;
+  /** The rate-limit-ignored finding of the same call as an error-status-ignored one. */
+  readonly also: Finding | null;
 }
 
 export interface FindingList {
@@ -224,21 +226,31 @@ export const GROUP_HINT = '--all-findings shows each mutant of a group';
 
 export function findingList(result: RunResult, options: ReportOptions): FindingList {
   const groups = new Map<Finding, FindingGroup>();
+  const pairs = new Map<Finding, Finding>();
   if (options.allFindings !== true) {
     for (const group of result.findingGroups) {
       if (group.members.length > 1) for (const member of group.members) groups.set(member, group);
     }
+    for (const finding of result.findings) {
+      if (finding.kind !== 'error-status-ignored') continue;
+      const also = result.findings.find(
+        (other) => other.kind === 'rate-limit-ignored' && other.file === finding.file && other.line === finding.line && other.column === finding.column,
+      );
+      if (also !== undefined) pairs.set(finding, also);
+    }
   }
+  const paired = new Set(pairs.values());
   const entries: FindingEntry[] = [];
   const listed = new Set<FindingGroup>();
   for (const finding of result.findings) {
+    if (paired.has(finding)) continue;
     const group = groups.get(finding) ?? null;
     if (group !== null && listed.has(group)) continue;
     if (group !== null) listed.add(group);
-    entries.push({ finding, group });
+    entries.push({ finding, group, also: pairs.get(finding) ?? null });
   }
   const shown = entries.slice(0, findingsShown(options));
-  const covered = shown.reduce((total, entry) => total + (entry.group?.members.length ?? 1), 0);
+  const covered = shown.reduce((total, entry) => total + (entry.group?.members.length ?? (entry.also === null ? 1 : 2)), 0);
   return { entries: shown, hidden: result.findings.length - covered };
 }
 
@@ -247,8 +259,8 @@ export function groupHeadline(group: FindingGroup): string {
   return `${plural(group.members.length, 'mutant')} ${what}`;
 }
 
-export function entryDetails({ finding, group }: FindingEntry): string[] {
-  if (group === null) return findingDetails(finding);
+export function entryDetails({ finding, group, also }: FindingEntry): string[] {
+  if (group === null) return [...findingDetails(finding), ...(also === null ? [] : [`also ${also.kind}: the same under a 429 response`])];
   return [`mutators: ${group.mutators.join(', ')}`, `for example: ${group.example.replace(/\s+/g, ' ')}`];
 }
 
