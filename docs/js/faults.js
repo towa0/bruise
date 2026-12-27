@@ -27,6 +27,7 @@ const REASONS = {
   inconclusive: "The code's own timeout (5000 ms) is longer than the fault window (2000 ms); not observed.",
   'error-status-ignored': 'The code read the body of the 500 response before it checked the status, so it treated the error as a success.',
   'status-checked': 'The code checked the status, and nothing from the 500 response escaped: it raised its own error.',
+  'rate-limit-ignored': 'The code read the body of the 429 response before it checked the status, so it treated the error as a success.',
   'malformed-json-mishandled': 'The code parsed the body and the parse error escaped: it is what failed the test.',
   'parse-handled': 'The code parsed the body and the parse error did not escape: it raised its own error after catching it.',
   'refusal-mishandled': "The refused connection's error escaped: fetch's TypeError, caused by ECONNREFUSED, is what failed the test.",
@@ -58,7 +59,15 @@ const VERDICTS = {
     guard: handled('refusal-handled'),
     long: handled('refusal-handled'),
   },
+  'http-429': {
+    bare: finding('rate-limit-ignored', 60),
+    abort: finding('rate-limit-ignored', 60),
+    guard: handled('status-checked'),
+    long: handled('status-checked'),
+  },
 };
+
+const STATUS_LINES = { 'http-500': '500 Internal Server Error', 'http-429': '429 Too Many Requests' };
 
 const WINDOW_MS = 2000;
 
@@ -129,7 +138,8 @@ export function initFaults(section) {
       sub.textContent = verdict.outcome === 'handled' ? 'handled, counted as checked' : 'listed with the reason';
     }
     stamp.append(sub);
-    reason.textContent = REASONS[verdict.name];
+    const text = REASONS[verdict.name];
+    reason.textContent = pipe.dataset.kind === 'http-429' ? text.replace('500 response', '429 response') : text;
   }
 
   function span() {
@@ -178,11 +188,11 @@ export function initFaults(section) {
     }
   }
 
-  async function serverError(current, style) {
+  async function serverError(current, kind, style) {
     label.textContent = 'request sent';
     await travel(current, 0, 1, 550);
-    setPacket('500', 's500');
-    label.textContent = '500 Internal Server Error';
+    setPacket(STATUS_LINES[kind].slice(0, 3), 's500');
+    label.textContent = STATUS_LINES[kind];
     await travel(current, 1, 0, 550);
     nodeCode.classList.add('hit');
     label.textContent = style === 'guard' || style === 'long' ? 'status checked first' : 'body read before status';
@@ -221,7 +231,7 @@ export function initFaults(section) {
       nodeSvc.classList.add('dead');
       label.textContent = 'connection refused';
     } else {
-      label.textContent = kind === 'http-500' ? '500 Internal Server Error' : '200 with a malformed body';
+      label.textContent = STATUS_LINES[kind] ?? '200 with a malformed body';
     }
     stampVerdict(verdict);
   }
@@ -229,7 +239,7 @@ export function initFaults(section) {
   async function play(current, kind, style) {
     const verdict = VERDICTS[kind][style];
     if (kind === 'blackhole') await blackhole(current, style);
-    else if (kind === 'http-500') await serverError(current, style);
+    else if (kind in STATUS_LINES) await serverError(current, kind, style);
     else if (kind === 'malformed-json') await malformed(current, style);
     else await refused(current, style);
     await wait(250, current);
