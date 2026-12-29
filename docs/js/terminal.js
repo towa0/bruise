@@ -108,7 +108,7 @@ function render(segments) {
 }
 
 function header() {
-  return [render([S('$ ', 't-dim'), S(PROMPT)]), render([S('bruise 0.3.0', 't-title'), S('  find the soft spots in your tests', 't-dim')]), render([])];
+  return [render([S('$ ', 't-dim'), S(PROMPT)]), render([S('bruise 0.3.1', 't-title'), S('  find the soft spots in your tests', 't-dim')]), render([])];
 }
 
 function status(phase, done, tick) {
