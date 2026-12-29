@@ -277,6 +277,24 @@ describe('call-site discovery through a wrapper', () => {
   });
 });
 
+describe('call-site discovery for a file no test imports', () => {
+  it(
+    'completes with no site',
+    async () => {
+      const app = createSampleApp();
+      try {
+        app.write('src/fraud.ts', 'export const isFraud = (cents: number) => cents > 10000;\n');
+        app.commit('Add a fraud check');
+        const { discovery } = await discover(app, 'changed-lines');
+        expect(discovery).toMatchObject({ status: 'completed', statusReason: null, sites: [] });
+      } finally {
+        app.cleanup();
+      }
+    },
+    TIMEOUT_MS,
+  );
+});
+
 describe('call-site discovery preconditions', () => {
   it('does not run anything when the scope is empty', async () => {
     const neverLoaded = new Proxy({}, {

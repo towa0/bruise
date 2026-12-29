@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1 (unreleased)
+
+### Fixed
+
+- A new file that no test imports is reported as `no-coverage` instead of making the run inconclusive, so the exit code for an untested new file changes from 2 to 1. No type checker runs on such a file, so a mutant that would be a compile error there (such as an emptied typed function body) is listed as `no-coverage`. A new file that only declares types no longer makes the run inconclusive.
+- When the Vitest config finds no test file at all, the run still exits 2, and the reason now says so and suggests `--cwd`.
+
 ## 0.3.0 (2026-12-27)
 
 Upgrading can produce new findings and exit code 1 on code that passed before.

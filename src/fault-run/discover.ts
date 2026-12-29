@@ -5,7 +5,7 @@ import { callSiteKey, projectFrames, scopedFrame, type ProjectFrame } from '../f
 import { patchedBeforeTestsReason, pristineFingerprints, type Fingerprints } from '../fault-recon/conflicts.js';
 import type { VitestNodeModule } from '../fault-recon/index.js';
 import { priorOf } from '../severity/index.js';
-import { runInstrumented, type TestRecord } from './instrumented.js';
+import { hasTestFiles, NO_TEST_FILES, runInstrumented, type TestRecord } from './instrumented.js';
 import type { CallSite, Discovery, FileConflict, ReachingTest } from './types.js';
 
 export interface DiscoveryRequest {
@@ -81,8 +81,12 @@ export async function discoverCallSites(request: DiscoveryRequest): Promise<Disc
       budgetExhausted: true,
     };
   }
-  if (run.crash !== null) {
+  if (run.crash !== null && !run.noTestFiles) {
     return { ...EMPTY, status: 'inconclusive', statusReason: `the unfaulted test run failed: ${run.crash}` };
+  }
+  // None related to the scoped files means no site; none at all usually means the wrong directory.
+  if (run.noTestFiles && !(await hasTestFiles({ ...request, targetRoot }))) {
+    return { ...EMPTY, status: 'inconclusive', statusReason: NO_TEST_FILES };
   }
 
   const patchedByFile = new Map<string, Set<string>>();
