@@ -22,6 +22,7 @@ import { applyIgnores, BASELINE_FILE, loadBaseline, type Baseline } from '../bas
 import { groupFindings } from '../grouping/index.js';
 import { DEFAULT_BASE, findOutgoingCalls, scopeDiff, type DiffScope, type DiffScopeOptions } from '../diff-scoper/index.js';
 import { runFaults, type CallSiteResult, type FaultRunRequest, type FaultRunResult } from '../fault-run/index.js';
+import { hasTestFiles } from '../fault-run/instrumented.js';
 import { runMutation, type MutationRequest, type MutationResult } from '../stryker-adapter/index.js';
 import type { ProgressListener } from '../progress/events.js';
 import { recordTimings, type FaultTimings, type MutationTimings, type RunTimings } from '../timings/index.js';
@@ -352,6 +353,7 @@ export async function runBruise(options: RunOptions): Promise<RunResult> {
     return failed(error);
   }
 
+  const vitestNode = vitest.node;
   const phases: PhaseReport[] = [];
   const endPhase = (report: PhaseReport): void => {
     phases.push(report);
@@ -394,6 +396,7 @@ export async function runBruise(options: RunOptions): Promise<RunResult> {
         }).ignoreStatic,
         budgetMs: mutationMs,
         seed,
+        hasTestFiles: () => hasTestFiles({ targetRoot, configFile, vitestNode, ...output }),
         ...output,
       });
       const { status, reason, detail } = mutationPhaseStatus(mutation);

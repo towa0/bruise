@@ -42,7 +42,12 @@ export interface InstrumentedRun {
   /** True when the run was closed at its timeout; its events and tests are then partial. */
   readonly killed: boolean;
   readonly crash: string | null;
+  /** The crash is Vitest finding no test file among those it was asked to run. */
+  readonly noTestFiles: boolean;
 }
+
+export const NO_TEST_FILES =
+  'the Vitest config finds no test files; if the package has its own tests, pass its folder with --cwd';
 
 const RUN_DIR_PREFIX = 'fault-';
 
@@ -116,6 +121,25 @@ function collectTests(tasks: readonly StateTask[], file: string, parents: readon
   });
 }
 
+/** Whether the config finds any test file at all, with no filter; no test is run. */
+export async function hasTestFiles(
+  request: Pick<InstrumentedRequest, 'targetRoot' | 'configFile' | 'vitestNode' | 'onTargetOutput'>,
+): Promise<boolean> {
+  const previousExitCode = process.exitCode;
+  const vitest = await request.vitestNode.createVitest(
+    'test',
+    { reporters: [{}], root: request.targetRoot, config: request.configFile, watch: false },
+    { customLogger: targetViteLogger(request.onTargetOutput) },
+    { stdout: outputSink(request.onTargetOutput), stderr: outputSink(request.onTargetOutput) },
+  );
+  try {
+    return (await vitest.globTestSpecifications()).length > 0;
+  } finally {
+    await vitest.close();
+    process.exitCode = previousExitCode;
+  }
+}
+
 export async function runInstrumented(request: InstrumentedRequest): Promise<InstrumentedRun> {
   const { targetRoot } = request;
   const workDir = ensureWorkDir(targetRoot);
@@ -138,6 +162,7 @@ export async function runInstrumented(request: InstrumentedRequest): Promise<Ins
     );
     let killed = false;
     let crash: string | null = null;
+    let noTestFiles = false;
     let closing: Promise<void> | null = null;
     const close = (): Promise<void> => (closing ??= vitest.close());
     const stopped = Promise.withResolvers<void>();
@@ -152,7 +177,9 @@ export async function runInstrumented(request: InstrumentedRequest): Promise<Ins
       const finished = vitest.start([...(request.filters ?? [])]).then(
         () => undefined,
         (error: unknown) => {
-          if (!killed) crash = error instanceof Error ? error.message : String(error);
+          if (killed) return;
+          crash = error instanceof Error ? error.message : String(error);
+          noTestFiles = (error as { code?: unknown } | null)?.code === 'VITEST_FILES_NOT_FOUND';
         },
       );
       await Promise.race([finished, stopped.promise]);
@@ -165,6 +192,7 @@ export async function runInstrumented(request: InstrumentedRequest): Promise<Ins
         unhandledErrors: vitest.state.getUnhandledErrors(),
         killed,
         crash,
+        noTestFiles,
       };
     } finally {
       if (timer !== null) realClearTimeout(timer);

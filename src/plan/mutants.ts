@@ -10,6 +10,7 @@ import {
   type Intensity,
   type ScopeRange,
 } from '../core/index.js';
+import { plannedToWire, type WireMutant } from '../stryker-adapter/worker.js';
 
 export interface MutantCountRequest {
   readonly targetRoot: string;
@@ -48,14 +49,18 @@ function messageOf(error: unknown): string {
   return firstErrorLine(error instanceof Error ? error.message : String(error)) ?? 'no error reported';
 }
 
-/**
- * Generates the mutants Stryker would test in each scoped file, in memory: no test runs and no file
- * is written. Mutants of the preset's excluded mutators, and mutants Stryker ignores, are not counted.
- */
-export async function countMutants(request: MutantCountRequest): Promise<MutantCount[]> {
+export interface MutantList {
+  readonly file: string;
+  /** Ignored mutants included; null when they cannot be listed, and the reason says why. */
+  readonly mutants: readonly WireMutant[] | null;
+  readonly reason: string | null;
+}
+
+/** Generates the mutants Stryker would test in each scoped file, in memory: no test runs and no file is written. */
+export async function listMutants(request: MutantCountRequest): Promise<MutantList[]> {
   const excludedMutations = excludedMutators(PRESETS[request.intensity]);
   const instrumenter = new Instrumenter(SILENT);
-  const counts: MutantCount[] = [];
+  const lists: MutantList[] = [];
   for (const [file, intervals] of mergeRangesByFile(request.ranges)) {
     const name = path.join(request.targetRoot, file);
     try {
@@ -70,19 +75,27 @@ export async function countMutants(request: MutantCountRequest): Promise<MutantC
         excludedMutations,
         ignorers: [],
       });
-      let total = 0;
-      let moduleLevel = 0;
-      for (const mutant of mutants) {
-        if (mutant.status === 'Ignored') continue;
-        const range = rangeForLine(request.ranges, file, mutant.location.start.line + 1);
-        if (range === null) continue;
-        total += 1;
-        if (range.staticRegion) moduleLevel += 1;
-      }
-      counts.push({ file, mutants: total, moduleLevel, reason: null });
+      lists.push({ file, mutants: mutants.map(plannedToWire), reason: null });
     } catch (error) {
-      counts.push({ file, mutants: null, moduleLevel: null, reason: `count unavailable: ${messageOf(error)}` });
+      lists.push({ file, mutants: null, reason: messageOf(error) });
     }
   }
-  return counts;
+  return lists;
+}
+
+/** Mutants of the preset's excluded mutators, and mutants Stryker ignores, are not counted. */
+export async function countMutants(request: MutantCountRequest): Promise<MutantCount[]> {
+  return (await listMutants(request)).map(({ file, mutants, reason }) => {
+    if (mutants === null) return { file, mutants: null, moduleLevel: null, reason: `count unavailable: ${reason ?? ''}` };
+    let total = 0;
+    let moduleLevel = 0;
+    for (const mutant of mutants) {
+      if (mutant.status === 'Ignored') continue;
+      const range = rangeForLine(request.ranges, file, mutant.start.line);
+      if (range === null) continue;
+      total += 1;
+      if (range.staticRegion) moduleLevel += 1;
+    }
+    return { file, mutants: total, moduleLevel, reason: null };
+  });
 }

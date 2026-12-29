@@ -20,7 +20,8 @@ import {
   type MutantStatus,
   type ScopeRange,
 } from '../core/index.js';
-import { countMutants } from '../plan/mutants.js';
+import { NO_TEST_FILES } from '../fault-run/instrumented.js';
+import { countMutants, listMutants } from '../plan/mutants.js';
 import type { ProgressListener } from '../progress/events.js';
 import type { MutationTimings } from '../timings/index.js';
 import { planBatches, type Batch } from './batches.js';
@@ -49,6 +50,11 @@ export interface MutationRequest {
   /** Replaces the in-memory mutant count that sizes the concurrency. */
   readonly countMutants?: typeof countMutants;
   readonly vitestConfigFile?: string;
+  /**
+   * Whether the target's Vitest config finds any test file. Stryker fails a batch no test imports; with this true,
+   * its mutants are reported as not covered instead.
+   */
+  readonly hasTestFiles?: () => Promise<boolean>;
   /** Replaces the Stryker child process entry point; it must also be loadable as the reporter plugin. */
   readonly workerEntry?: string;
   /** Measures the budget and times the kills; wall time when omitted. */
@@ -122,6 +128,9 @@ const FINAL_STATUSES = new Set(['Killed', 'Survived', 'NoCoverage', 'CompileErro
 const TYPE_CHECK_FAILURE = 'Typescript error(s) found in dry run compilation';
 /** What Stryker throws when the initial test run, with no mutant active, has failing tests or errors. */
 const DRY_RUN_FAILURES = ['There were failed tests in the initial test run', 'Something went wrong in the initial test run'];
+/** What Stryker throws when no test is related to the files of the batch. */
+const NO_TESTS_EXECUTED = 'No tests were executed';
+export const UNIMPORTED_REASON = 'no test imports this file';
 const EMPTY_CONFIG_FILE = 'stryker.config.json';
 const SANDBOX_PATH = new RegExp(`^${SANDBOX_ROOT_NAME.replace('.', '\\.')}/[^/]+/(.*)$`);
 
@@ -466,6 +475,30 @@ async function runBatches(request: MutationRequest, sandboxRoot: SandboxRoot): P
     return attempt();
   }
 
+  async function recordUnimported(batch: Batch, run: BatchRun): Promise<BatchReport> {
+    const { report } = run;
+    if (report.outcome !== 'failed' || !(report.error ?? '').includes(NO_TESTS_EXECUTED) || request.hasTestFiles === undefined) {
+      return report;
+    }
+    if (!(await request.hasTestFiles())) return { ...report, error: NO_TEST_FILES };
+    const files = new Set(batch.files.map((entry) => entry.file));
+    const lists = await listMutants({
+      targetRoot: request.targetRoot,
+      ranges: request.ranges.filter((range) => files.has(range.file)),
+      intensity: request.intensity,
+    });
+    if (lists.some((list) => list.mutants === null)) return report;
+    const mutants = lists.flatMap((list) => list.mutants ?? []);
+    for (const mutant of mutants) {
+      if (mutant.status === 'Ignored') record(mutant, 'Ignored', mutant.statusReason);
+      else {
+        onResult({ ...mutant, status: 'NoCoverage' });
+        record(mutant, 'NoCoverage', UNIMPORTED_REASON);
+      }
+    }
+    return { ...report, outcome: 'completed', error: null, planned: mutants.length, tested: mutants.length };
+  }
+
   for (const batch of batches) {
     const files = batch.files.map((entry) => entry.file);
     if (budget.exhausted()) {
@@ -486,13 +519,14 @@ async function runBatches(request: MutationRequest, sandboxRoot: SandboxRoot): P
       continue;
     }
     const run = await runWithinBudget(batch);
-    reports.push(run.report);
+    const report = await recordUnimported(batch, run);
+    reports.push(report);
     dryRunNetMs = dryRunNetMs === null ? run.dryRunNetMs : dryRunNetMs + (run.dryRunNetMs ?? 0);
 
     for (const test of run.tests) {
       tests.set(test.id, { id: test.id, name: test.name, file: testFileOf(request.targetRoot, test) });
     }
-    if (run.report.planned === null && run.report.outcome !== 'completed') unplannedFiles.push(...files);
+    if (report.planned === null && report.outcome !== 'completed') unplannedFiles.push(...files);
 
     for (const outcome of reclassifyUncovered(resolveOutcomes(run.planned, run.tested), run.coverageReported)) {
       record(outcome.mutant, outcome.status, outcome.statusReason);
