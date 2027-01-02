@@ -38,6 +38,13 @@ function isContainer(node: ts.Node): boolean {
   return ts.isFunctionLike(node) || ts.isPropertyDeclaration(node) || ts.isClassStaticBlockDeclaration(node);
 }
 
+// Node 22 calls the class "Function" in the frame of its static block; Node 24 uses the class's own name.
+function withClassName(node: ts.Node, stackName: string): string {
+  if (stackName !== 'Function.<static_initializer>') return stackName;
+  const owner = ts.findAncestor(node, ts.isClassLike)?.name?.text;
+  return owner === undefined ? stackName : `${owner}.<static_initializer>`;
+}
+
 /** The functions around the position, innermost first. */
 function enclosing(source: ts.SourceFile, line: number, column: number): ts.Node[] {
   const position = (source.getLineStarts()[line - 1] ?? source.end) + column - 1;
@@ -107,7 +114,7 @@ export function functionNamer(
       const stackName = site?.get(node) ?? anySite.get(node);
       const name = sourceName(node);
       // An initializer is a function the source cannot name, not a callback some helper runs.
-      if (name !== null || (stackName !== undefined && !ts.isFunctionLike(node))) return stackName ?? name;
+      if (name !== null || (stackName !== undefined && !ts.isFunctionLike(node))) return stackName === undefined ? name : withClassName(node, stackName);
       stackOnly ??= stackName ?? null;
     }
     return stackOnly;
