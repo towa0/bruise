@@ -73,6 +73,7 @@ function check(
     mutationRanges: [{ file: 'src/a.ts', startLine, endLine, kind: 'changed', staticRegion: false }],
     faultRanges: [],
     faulted: [],
+    unfaulted: [],
   });
 }
 

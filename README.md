@@ -118,7 +118,8 @@ npx bruise run --level shake --strict --cwd packages/api
 - Projects with a custom Vitest runner are not tested.
 - When deciding whether to test static mutants at Shake, the test baseline is not known yet, so only the 20-line limit applies.
 - A baseline entry hashes the innermost statement, so for a mutant in an `if` condition, any change to the `if` statement, its body included, invalidates the entry. Two identical mutants in one statement share one entry. Renaming a function or route brings its findings back once, and replacing an accepted copy of a statement with an identical one in the same function stays hidden.
-- A fault baseline entry only becomes stale when its function's call is faulted again; an entry for a function that no test reaches any more stays until it is removed by hand.
+- A fault baseline entry hashes the statement around the call, so two calls in one statement share one entry, and changing the statement brings the finding back. It only becomes stale when its statement is gone or every call in it is faulted again with a conclusive verdict; an entry for a call that no test reaches any more stays until it is removed by hand. In `.vue` and `.svelte` files it still matches by function name.
+- A fault entry written before 0.4.0 keeps working while it matches exactly one call, counting only the calls the run discovered. `bruise baseline` adds an entry for the single call and leaves the old one, marked `"rewritten": true` so that it never hides anything again, in the file until you remove it by hand.
 
 ## Reference
 

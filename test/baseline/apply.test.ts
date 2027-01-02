@@ -80,6 +80,7 @@ function input(dir: string, overrides: Partial<IgnoreInput> = {}): IgnoreInput {
     mutationRanges: [range('src/a.ts', 1, 6)],
     faultRanges: [],
     faulted: [],
+    unfaulted: [],
     ...overrides,
   };
 }

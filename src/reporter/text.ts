@@ -380,7 +380,11 @@ function ignoredSection(result: RunResult): string[] {
   if (result.ignored.length === 0) return [];
   const byBaseline = result.ignored.filter((entry) => entry.by === 'baseline').length;
   const inline = result.ignored.length - byBaseline;
-  return [`${plural(result.ignored.length, 'finding')} ignored (baseline: ${byBaseline}, inline: ${inline}); --json lists them`];
+  const lines = [`${plural(result.ignored.length, 'finding')} ignored (baseline: ${byBaseline}, inline: ${inline}); --json lists them`];
+  if (result.ignored.some((entry) => entry.outdated === true)) {
+    lines.push('A baseline entry in an old form still hides a finding; run bruise baseline to rewrite it');
+  }
+  return lines;
 }
 
 function entryLine(entry: BaselineEntry): string {

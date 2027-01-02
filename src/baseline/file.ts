@@ -26,6 +26,12 @@ export interface FaultEntry {
   readonly file: string;
   readonly function: string | null;
   readonly kind: FaultFindingKind;
+  /** As on a mutation entry; all three are absent on a name-based entry, which matches on function. */
+  readonly statement?: string;
+  readonly scope?: string;
+  readonly count?: number;
+  /** On a name-based entry bruise baseline has replaced: it hides nothing, even once the replacement is pruned. */
+  readonly rewritten?: true;
   readonly reason: string | null;
 }
 
@@ -93,14 +99,29 @@ function parseEntry(value: unknown, index: number, name: string, version: number
     };
   }
   if (value.source === 'fault') {
-    onlyKeys(value, ['source', 'file', 'function', 'kind', 'reason'], where);
+    onlyKeys(value, ['source', 'file', 'function', 'kind', 'reason', ...(version === 1 ? [] : ['statement', 'scope', 'count', 'rewritten'])], where);
+    const { rewritten } = value;
+    if (rewritten !== undefined && rewritten !== true) throw new BaselineError(`${where}: "rewritten" must be true`);
+    const statement = value.statement === undefined ? undefined : text(value, 'statement', where);
+    const scoped = scopeOf(value, where);
+    if ((statement === undefined) !== (scoped.scope === undefined)) {
+      throw new BaselineError(`${where}: "statement" and "scope" go together`);
+    }
     const fn = value.function;
     if (fn !== null && (typeof fn !== 'string' || fn === '')) throw new BaselineError(`${where}: "function" must be a non-empty string or null`);
     const kind = value.kind;
     if (typeof kind !== 'string' || !(FAULT_FINDING_KINDS as readonly string[]).includes(kind)) {
       throw new BaselineError(`${where}: "kind" must be one of ${FAULT_FINDING_KINDS.join(', ')}`);
     }
-    return { source: 'fault', file: text(value, 'file', where), function: fn, kind: kind as FaultFindingKind, reason: reasonOf(value, where) };
+    return {
+      source: 'fault',
+      file: text(value, 'file', where),
+      function: fn,
+      kind: kind as FaultFindingKind,
+      ...(statement === undefined ? {} : { statement, ...scoped }),
+      ...(rewritten === true ? { rewritten } : {}),
+      reason: reasonOf(value, where),
+    };
   }
   throw new BaselineError(`${where}: "source" must be "mutation" or "fault"`);
 }
@@ -124,9 +145,12 @@ export function parseBaseline(content: string, name: string = BASELINE_FILE): Ba
 }
 
 export function entryKey(entry: BaselineEntry): string {
-  return entry.source === 'mutation'
-    ? JSON.stringify([entry.source, entry.file, entry.mutator, entry.replacement, entry.statement, entry.scope ?? null])
-    : JSON.stringify([entry.source, entry.file, entry.function, entry.kind]);
+  if (entry.source === 'mutation') {
+    return JSON.stringify([entry.source, entry.file, entry.mutator, entry.replacement, entry.statement, entry.scope ?? null]);
+  }
+  return entry.scope === undefined
+    ? JSON.stringify([entry.source, entry.file, entry.function, entry.kind])
+    : JSON.stringify([entry.source, entry.file, entry.scope, entry.statement, entry.kind]);
 }
 
 function compareText(a: string, b: string): number {
@@ -147,7 +171,17 @@ export function serializeBaseline(entries: readonly BaselineEntry[]): string {
           count: entry.count,
           reason: entry.reason,
         }
-      : { source: entry.source, file: entry.file, function: entry.function, kind: entry.kind, reason: entry.reason },
+      : {
+          source: entry.source,
+          file: entry.file,
+          function: entry.function,
+          kind: entry.kind,
+          statement: entry.statement,
+          scope: entry.scope,
+          count: entry.count,
+          rewritten: entry.rewritten,
+          reason: entry.reason,
+        },
   );
   return `${JSON.stringify({ version: BASELINE_VERSION, entries: written }, null, 2)}\n`;
 }
