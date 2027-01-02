@@ -29,6 +29,21 @@ function removeLink(target: string): void {
   }
 }
 
+// Node ignores maxRetries on a non-recursive rmdirSync, and on Node 22 a recursive one does not retry EBUSY either.
+function removeEmptyDir(target: string): void {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      fs.rmdirSync(target);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt > 5 || (code !== 'EBUSY' && code !== 'EPERM' && code !== 'ENOTEMPTY')) throw error;
+      // Synchronous because removeTree also runs in a process exit handler.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt * 50);
+    }
+  }
+}
+
 /** Deletes a directory tree without ever descending into a symlink or junction. */
 export function removeTree(target: string): void {
   const stat = fs.lstatSync(target, { throwIfNoEntry: false });
@@ -42,7 +57,7 @@ export function removeTree(target: string): void {
     return;
   }
   for (const entry of fs.readdirSync(target)) removeTree(path.join(target, entry));
-  fs.rmdirSync(target, { maxRetries: 5, retryDelay: 50 });
+  removeEmptyDir(target);
 }
 
 export function isProcessAlive(pid: number): boolean {

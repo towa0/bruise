@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   countLines,
   decideIgnoreStatic,
@@ -194,5 +194,52 @@ describe('work directory', () => {
 
     expect(fs.existsSync(tree)).toBe(false);
     expect(fs.readFileSync(path.join(outside, 'kept/file.txt'), 'utf8')).toBe('keep me');
+  });
+
+  describe('a briefly locked folder', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    const failure = (code: string): Error => Object.assign(new Error(code), { code });
+
+    it('is retried until it can be removed, still without descending into links', () => {
+      const outside = tempDir();
+      fs.writeFileSync(path.join(outside, 'file.txt'), 'keep me');
+      const tree = path.join(tempDir(), 'tree');
+      fs.mkdirSync(tree);
+      fs.symlinkSync(outside, path.join(tree, 'link'), 'junction');
+
+      const busy = (): never => {
+        throw failure('EBUSY');
+      };
+      vi.spyOn(fs, 'rmdirSync').mockImplementationOnce(busy).mockImplementationOnce(busy);
+      removeTree(tree);
+
+      expect(fs.existsSync(tree)).toBe(false);
+      expect(fs.readFileSync(path.join(outside, 'file.txt'), 'utf8')).toBe('keep me');
+    });
+
+    it('throws any other error at once', () => {
+      const dir = tempDir();
+      const denied = failure('EACCES');
+      const rmdir = vi.spyOn(fs, 'rmdirSync').mockImplementation(() => {
+        throw denied;
+      });
+
+      expect(() => removeTree(dir)).toThrow(denied);
+      expect(rmdir).toHaveBeenCalledTimes(1);
+    });
+
+    it('throws the lock error once the retries run out', () => {
+      const dir = tempDir();
+      const busy = failure('EBUSY');
+      const rmdir = vi.spyOn(fs, 'rmdirSync').mockImplementation(() => {
+        throw busy;
+      });
+
+      expect(() => removeTree(dir)).toThrow(busy);
+      expect(rmdir).toHaveBeenCalledTimes(6);
+    });
   });
 });
