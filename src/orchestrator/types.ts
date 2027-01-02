@@ -54,6 +54,10 @@ export interface FaultDetail {
   readonly reachedFrom: readonly string[];
   /** Changed functions that also reach the site, but through none of the faulted tests. */
   readonly notFaultedFrom: readonly string[];
+  /** The statement around the call, as on a mutation finding; absent where the source is not parsed. Not in the JSON report. */
+  readonly statement?: string;
+  readonly scope?: string;
+  readonly count?: number;
 }
 
 export interface Finding {
@@ -172,6 +176,8 @@ export interface IgnoredFinding {
   readonly finding: Finding;
   readonly by: IgnoredBy;
   readonly reason: string | null;
+  /** Set when the entry that hides the finding is in an old form that bruise baseline rewrites. */
+  readonly outdated?: true;
 }
 
 export interface BaselineReport {

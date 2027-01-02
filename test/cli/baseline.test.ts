@@ -77,6 +77,7 @@ async function checked(target: TempRepo): Promise<RunResult> {
     mutationRanges: [{ file: 'src/discount.ts', startLine: 1, endLine: source.length, kind: 'changed', staticRegion: false }],
     faultRanges: [],
     faulted: [],
+    unfaulted: [],
   });
   return runResult({
     findings: outcome.findings,

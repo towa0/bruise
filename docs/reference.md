@@ -125,7 +125,7 @@ Some findings are accepted on purpose: an equivalent mutant that no test can kil
 - A mutation entry names the file from the repository root, the mutator, the replacement, and a hash of the innermost statement around the mutant. Before hashing, the statement is printed without comments, whitespace and trailing commas, so edits elsewhere in the file, moved lines and reformatting do not invalidate the entry. A change to the statement itself does.
 - `scope` is the named path around that statement: classes, objects, methods, functions and namespaces, as in `PaymentClient.charge` or `api.card.charge`. A call with a callback is named by its callee and first literal argument, so `app.get('/a')` and `app.post('/a')` differ. Requoting or unquoting a name does not change it. It is empty for top-level code; blocks such as `if` are not part of it.
 - `count` is the number of identical statements in that scope when the entry was written, and is only written above 1. The entry hides the finding while the scope holds no more than that many. When it holds more, every copy is reported, and the message says why.
-- A fault entry names the file, the function the call is made from (`null` for an anonymous function) and the finding kind.
+- A fault entry names the file and the finding kind, and holds the `statement` hash, `scope` and `count` of the innermost statement around the call, by the same rules as a mutation entry. `function`, the function the call is made from (`null` for an anonymous function), is there for people to read and is not used for matching. Two calls in one statement share one entry. In `.vue` and `.svelte` files, whose source bruise does not parse here, an entry has no `statement` or `scope` and matches on file, function and kind.
 - `reason` is optional; add one by hand. Running `bruise baseline` again keeps every entry and its reason, and adds the new findings.
 - A file that is not valid JSON, has a version other than 1 or 2, or holds an entry bruise does not understand, such as an unknown field, is a tool error (exit 2) for `run` and for `baseline`. It is never skipped.
 
@@ -141,9 +141,16 @@ Upgrading from a version 1 file (written by bruise 0.3.x):
 - `bruise baseline` rewrites the file as version 2, gives each entry it covers a `scope`, copies the old reason and lists every finding that got one. Entries for code outside the run stay without a `scope` until a run covers them.
 - bruise 0.3.x cannot read a version 2 file and exits 2.
 
+Fault entries without a `scope`, as written before 0.4.0:
+
+- One that matches exactly one call keeps working. "Calls" are those the run discovered under that file and function name, so a call outside the run is not counted. One that matches more than one hides nothing; review those findings BEFORE running `bruise baseline`.
+- `bruise baseline` adds an entry with a `scope` and the old reason for each call the old one matches that has a finding. It keeps the old entry and marks it `"rewritten": true`: from then on it hides nothing, also after `--prune` has removed the new entry, and it is never stale; remove it by hand. A finding it would have covered is reported with the old reason, and `bruise baseline` copies that reason.
+- An old entry is not matched by a function name bruise used before 0.4.0. Such a finding is reported once more. `--prune` prints the file, function, kind and reason of every fault entry it removes.
+- While an old entry of either kind still hides a finding, the text report says to run `bruise baseline`.
+
 Entries that matched nothing are reported, never as an error:
 
-- Stale: the entry no longer matches anything in scope. A mutation entry is stale when its file is gone, when its statement no longer exists in its scope (anywhere in the file, for an entry without one) in a file in scope, or when its mutant was killed in every copy of the statement the entry can stand for. While a run has not tested one of those copies, the entry is kept. An entry without a scope whose statement appears more than once is neither stale nor not evaluated as long as it appears. A fault entry is stale when its function's call was faulted again and got another verdict. `bruise baseline --prune` removes stale entries, and nothing else.
+- Stale: the entry no longer matches anything in scope. A mutation entry is stale when its file is gone, when its statement no longer exists in its scope (anywhere in the file, for an entry without one) in a file in scope, or when its mutant was killed in every copy of the statement the entry can stand for. While a run has not tested one of those copies, the entry is kept. An entry without a scope whose statement appears more than once is neither stale nor not evaluated as long as it appears. A fault entry is stale when its statement is gone from its scope, or when every discovered call in every copy was faulted with a conclusive verdict other than that finding (a skipped or inconclusive call keeps it); an old one, when its function's calls were faulted again and got another verdict. `bruise baseline --prune` removes stale entries, and nothing else.
 - Not evaluated: the entry's statement is in scope, but its mutant was not tested or not generated at this level, so the run cannot tell. These are listed and kept.
 
 An entry for code outside the scope is left alone.

@@ -21,7 +21,7 @@ import {
 import { applyIgnores, BASELINE_FILE, loadBaseline, type Baseline } from '../baseline/index.js';
 import { groupFindings } from '../grouping/index.js';
 import { DEFAULT_BASE, findOutgoingCalls, scopeDiff, type DiffScope, type DiffScopeOptions } from '../diff-scoper/index.js';
-import { runFaults, type CallSiteResult, type FaultRunRequest, type FaultRunResult } from '../fault-run/index.js';
+import { runFaults, type CallSite, type CallSiteResult,type FaultRunRequest, type FaultRunResult } from '../fault-run/index.js';
 import { hasTestFiles } from '../fault-run/instrumented.js';
 import { runMutation, type MutationRequest, type MutationResult } from '../stryker-adapter/index.js';
 import type { ProgressListener } from '../progress/events.js';
@@ -363,6 +363,7 @@ export async function runBruise(options: RunOptions): Promise<RunResult> {
   const conflicts: FaultRunResult['conflicts'][number][] = [];
   const considered: MutantRecord[] = [];
   const faulted: CallSiteResult[] = [];
+  const unfaulted: CallSite[] = [];
   const notTested: NotTestedFile[] = [];
   let mutationTimings: MutationTimings | null = null;
   let faultTimings: FaultTimings | null = null;
@@ -480,6 +481,7 @@ export async function runBruise(options: RunOptions): Promise<RunResult> {
         faultTimings = faults.timings;
         conflicts.push(...faults.conflicts);
         faulted.push(...faults.results);
+        unfaulted.push(...faults.skipped.map(({ site }) => site));
         collected.push(faultItems(faults, preset));
         collected.push({ ...EMPTY_ITEMS, skipped: unreached });
         if (faults.status !== 'completed' && faults.results.length === 0 && faults.skipped.length === 0) {
@@ -507,6 +509,7 @@ export async function runBruise(options: RunOptions): Promise<RunResult> {
     mutationRanges: plan.mutationRanges,
     faultRanges: plan.faultRanges,
     faulted,
+    unfaulted,
   });
   const findings = [...ignores.findings].sort(bySeverity);
   const invalid = collected.flatMap((items) => items.invalid).sort(byLocation);
