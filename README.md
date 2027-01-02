@@ -115,6 +115,7 @@ npx bruise run --level shake --strict --cwd packages/api
 - The Stryker type checker uses bruise's own TypeScript 6, also for projects on TypeScript 7. The checker's version check tests that copy, not the project's. A project that does not type-check under it is mutated without the checker.
 - A mutant on a type guard, such as `typeof value !== 'string'`, usually fails to compile once mutated, so a change made only of such lines can end with no mutant checked. Those mutants are listed as invalid with the compiler's first error, and such a run is `inconclusive`.
 - A failing test is only noticed when it is related to the changed files, because Stryker runs only those tests. A failing test elsewhere in the suite does not stop the mutation phase, and no mutant is judged against it.
+- Under `--cwd`, relative imports that leave that folder cannot be mutated: Stryker copies only that folder, so the initial test run fails and the reason names the import.
 - Projects with a custom Vitest runner are not tested.
 - When deciding whether to test static mutants at Shake, the test baseline is not known yet, so only the 20-line limit applies.
 - A baseline entry hashes the innermost statement, so for a mutant in an `if` condition, any change to the `if` statement, its body included, invalidates the entry. Two identical mutants in one statement share one entry. Renaming a function or route brings its findings back once, and replacing an accepted copy of a statement with an identical one in the same function stays hidden.

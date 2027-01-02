@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { strykerPlugins, type WorkerMessage } from '../../src/stryker-adapter/worker.js';
+import { causeLine, strykerPlugins, type WorkerMessage } from '../../src/stryker-adapter/worker.js';
 
 type Reporter = Record<string, (event: unknown) => void>;
 
@@ -45,5 +45,26 @@ describe('worker wire positions', () => {
 
     expect(plan).toMatchObject({ type: 'plan', mutants: [{ start: { line: 67, column: 9 }, end: { line: 67, column: 27 } }] });
     expect(tested).toMatchObject({ type: 'mutant', mutant: { start: { line: 67, column: 9 }, end: { line: 67, column: 27 } } });
+  });
+});
+
+describe('the cause of a dry run error', () => {
+  it('is the first line, with sandbox paths made project-relative and the length limited', () => {
+    const message = "Cannot find module 'x' imported from C:\\My App\\.bruise-stryker\\sandbox-a1\\src\\a.ts\n    at load";
+    expect(causeLine(message, 'c:\\my app')).toBe("Cannot find module 'x' imported from src/a.ts");
+    expect(causeLine('at /repo/.bruise-stryker/sandbox-a1/src/a.ts', '/repo')).toBe('at src/a.ts');
+    expect(causeLine('a'.repeat(400), '/repo')).toBe(`${'a'.repeat(300)}...`);
+  });
+});
+
+describe('the text around a sandbox path in a dry run error', () => {
+  it('keeps every backslash outside the sandbox path', () => {
+    const regex = 'Invalid regular expression: /\\d+(/: Unterminated group';
+    expect(causeLine(regex, '/repo')).toBe(regex);
+    expect(causeLine(`${regex} in C:\\repo\\.bruise-stryker\\sandbox-a1\\src\\a.ts at \\n`, 'C:\\repo')).toBe(`${regex} in src/a.ts at \\n`);
+  });
+
+  it('strips a percent-encoded file URL of the sandbox', () => {
+    expect(causeLine('at file:///C:/My%20App/.bruise-stryker/sandbox-a1/src/a.ts', 'C:\\My App')).toBe('at src/a.ts');
   });
 });

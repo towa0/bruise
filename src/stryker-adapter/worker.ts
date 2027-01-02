@@ -1,6 +1,7 @@
 import { Stryker } from '@stryker-mutator/core';
+import { createRequire } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export type StrykerOptions = ConstructorParameters<typeof Stryker>[0];
 type StrykerMutant = Awaited<ReturnType<Stryker['runMutationTest']>>[number];
@@ -141,12 +142,62 @@ function exitAfterFlush(code: number): void {
   process.exit(code);
 }
 
+const MAX_CAUSE_LENGTH = 300;
+
+/** The first line of a dry run error, with paths into the sandbox copy made project-relative. */
+export function causeLine(errorMessage: string, projectRoot: string): string {
+  const line = errorMessage.trim().split(/\r?\n/)[0] ?? '';
+  const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // The root may be written with either separator, or percent-encoded in a file URL.
+  const root = projectRoot
+    .split(/[\\/]/)
+    .map((part) => `(?:${escape(part)}|${escape(encodeURI(part))})`)
+    .join('[\\\\/]');
+  // SANDBOX_ROOT_NAME, repeated: this file has no local imports so that Node can run it uncompiled.
+  const sandboxPath = new RegExp(
+    `(?:(?:file:///?)?${root}[\\\\/])?\\.bruise-stryker[\\\\/]sandbox-[^\\\\/\\s'"]*((?:[\\\\/][^\\\\/\\s'":]*)*)`,
+    'gi',
+  );
+  const relative = line.replace(sandboxPath, (_, rest: string) => rest.slice(1).replaceAll('\\', '/'));
+  return relative.length > MAX_CAUSE_LENGTH ? `${relative.slice(0, MAX_CAUSE_LENGTH)}...` : relative;
+}
+
+interface DryRunExecutorModule {
+  readonly DryRunExecutor: { readonly prototype: { logErrorsInInitialRun(runResult: { readonly errorMessage?: string }): void } };
+}
+
+/** Stryker only logs the cause of a dry run error, and bruise runs it with logging off. */
+async function captureDryRunError(keep: (errorMessage: string) => void): Promise<void> {
+  try {
+    const manifest = createRequire(import.meta.url).resolve('@stryker-mutator/core/package.json');
+    // The package exports hide this module, so it is loaded by file URL.
+    const file = path.join(path.dirname(manifest), 'dist/src/process/3-dry-run-executor.js');
+    const { DryRunExecutor } = (await import(pathToFileURL(file).href)) as DryRunExecutorModule;
+    const executor = DryRunExecutor.prototype;
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const original = executor.logErrorsInInitialRun;
+    if (typeof original !== 'function') return;
+    executor.logErrorsInInitialRun = function (runResult) {
+      if (typeof runResult.errorMessage === 'string') keep(runResult.errorMessage);
+      original.call(this, runResult);
+    };
+  } catch {
+    // Without the cause the run reports what it did before.
+  }
+}
+
 async function run(options: StrykerOptions): Promise<void> {
+  let cause = '';
+  await captureDryRunError((errorMessage) => {
+    cause = causeLine(errorMessage, process.cwd());
+  });
   try {
     await new Stryker(options).runMutationTest();
     process.send?.({ type: 'done' } satisfies WorkerMessage, () => exitAfterFlush(0));
   } catch (error) {
-    const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+    let message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+    // The first line is the one the report shows.
+    if (cause !== '') message = message.replace(/^.*/, (first) => `${first}: ${cause}`);
     process.send?.({ type: 'error', message } satisfies WorkerMessage, () => exitAfterFlush(1));
   }
 }
