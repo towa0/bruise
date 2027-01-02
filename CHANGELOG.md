@@ -7,6 +7,7 @@ Upgrading can produce new findings and exit code 1 on code that passed before.
 ### Fixed
 
 - A baseline entry no longer hides a new survivor in an identical statement elsewhere in the file.
+- A fault finding is named after the function that contains the call, not after a helper that runs it as a callback. Some function names change, so a fault baseline entry saved under an old name no longer matches and that finding is reported once more; add it again with `bruise baseline` and remove the old entry by hand.
 
 ### Changed
 
