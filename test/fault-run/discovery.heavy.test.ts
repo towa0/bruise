@@ -244,6 +244,340 @@ describe('call-site attribution', () => {
   });
 });
 
+const RETRY_SOURCE = [
+  'async function withRetry<T>(fn: () => Promise<T>, tries: number): Promise<T> {',
+  '  let last: unknown;',
+  '  for (let i = 0; i < tries; i++) {',
+  '    try { return await fn(); } catch (error) { last = error; }',
+  '  }',
+  '  throw last;',
+  '}',
+  '',
+  'export async function chargeWithRetry(api: string): Promise<string> {',
+  '  return withRetry(async () => {',
+  "    const res = await fetch(`${api}/charge2`, { method: 'POST', signal: AbortSignal.timeout(300) });",
+  "    if (!res.ok) throw new Error('charge failed');",
+  "    return 'paid';",
+  '  }, 3);',
+  '}',
+  '',
+  'export class PaymentClient {',
+  '  refund(api: string): Promise<number> {',
+  '    return withRetry(async () => (await fetch(`${api}/refund`)).status, 1);',
+  '  }',
+  '}',
+  '',
+  'export const ship = async (api: string): Promise<number> => (await fetch(`${api}/ship`)).status;',
+  '',
+  'async function fetchWithRetry(url: string): Promise<number> {',
+  '  return (await fetch(url)).status;',
+  '}',
+  '',
+  'export function track(api: string): Promise<number> {',
+  '  return fetchWithRetry(`${api}/track`);',
+  '}',
+  '',
+  "export const warmed = withRetry(async () => fetch('http://127.0.0.1:1/warm'), 1).catch(() => undefined);",
+  '',
+].join('\n');
+
+const RETRY_TEST = [
+  "import { afterAll, beforeAll, expect, it } from 'vitest';",
+  "import { chargeWithRetry, PaymentClient, ship, track } from '../src/retry.js';",
+  "import { startServer, type TestServer } from './helpers/server.js';",
+  '',
+  'let server: TestServer;',
+  '',
+  'beforeAll(async () => {',
+  '  server = await startServer({',
+  "    'POST /charge2': { status: 500, body: null },",
+  "    'GET /refund': { body: null },",
+  "    'GET /ship': { body: null },",
+  "    'GET /track': { body: null },",
+  '  });',
+  '});',
+  'afterAll(() => server.close());',
+  '',
+  "it('retries the charge', async () => {",
+  "  await expect(chargeWithRetry(server.url)).rejects.toThrow('charge failed');",
+  '});',
+  '',
+  "it('refunds, ships and tracks', async () => {",
+  '  expect(await new PaymentClient().refund(server.url)).toBe(200);',
+  '  expect(await ship(server.url)).toBe(200);',
+  '  expect(await track(server.url)).toBe(200);',
+  '});',
+  '',
+].join('\n');
+
+describe('call-site naming', () => {
+  let app: SampleApp;
+  let discovery: Discovery;
+
+  beforeAll(async () => {
+    app = createSampleApp();
+    app.write('src/retry.ts', RETRY_SOURCE);
+    app.write('test/retry.test.ts', RETRY_TEST);
+    ({ discovery } = await discover(app, 'changed-lines'));
+  }, TIMEOUT_MS);
+
+  afterAll(() => app.cleanup());
+
+  function named(snippet: string): [string | null | undefined, readonly string[] | undefined] {
+    const site = siteAt(discovery, app, 'src/retry.ts', snippet);
+    return [site?.functionName, site?.reachedFrom];
+  }
+
+  it('names a call in a callback after the function around it, on every retry', () => {
+    expect(named('/charge2`')).toEqual(['chargeWithRetry', ['src/retry.ts chargeWithRetry']]);
+    const site = siteAt(discovery, app, 'src/retry.ts', '/charge2`');
+    expect(site?.reachedBy.map(({ calls, reachedFrom }) => [calls, reachedFrom])).toEqual([[3, ['src/retry.ts chargeWithRetry']]]);
+  });
+
+  it('keeps the name the stack gives the containing function', () => {
+    expect(named('/refund`')).toEqual(['PaymentClient.refund', ['src/retry.ts PaymentClient.refund']]);
+    expect(named('/ship`')).toEqual(['ship', ['src/retry.ts ship']]);
+  });
+
+  it('names a call written in a helper after the helper', () => {
+    expect(named('fetch(url)')).toEqual(['fetchWithRetry', ['src/retry.ts fetchWithRetry']]);
+  });
+
+  it('gives a top-level callback no name rather than the name of the helper that runs it', () => {
+    const line = app.lineOf('src/retry.ts', '/warm');
+    expect(named('/warm')).toEqual([null, [`src/retry.ts:${line}`]]);
+  });
+});
+
+const SHAPES_SOURCE = [
+  "export const host = { url: '' };",
+  'const flag: boolean = true;',
+  "const given: ((url: string) => Promise<Response>) | undefined = undefined;",
+  'const other = async (url: string): Promise<Response> => new Response(url);',
+  '',
+  'export const cond = flag ? async (url: string) => fetch(`${url}/cond`) : other;',
+  'export const coalesced = given ?? (async (url: string) => fetch(`${url}/coalesced`));',
+  'export const asserted = (async (url: string) => fetch(`${url}/asserted`))!;',
+  '',
+  'export class Field {',
+  '  ready = fetch(`${host.url}/field`);',
+  '}',
+  '',
+  'export function defineStat(): unknown {',
+  '  class Stat {',
+  '    static {',
+  '      void fetch(`${host.url}/static`);',
+  '    }',
+  '  }',
+  '  return Stat;',
+  '}',
+  '',
+  'export async function viaGenerated(load: (url: string) => Promise<unknown>): Promise<unknown> {',
+  '  return load(host.url);',
+  '}',
+  '',
+].join('\n');
+
+const WIDGET_SOURCE = [
+  '<template><div/></template>',
+  '<script>',
+  'export async function loadWidget(url) {',
+  '  return (await fetch(`${url}/widget`)).status;',
+  '}',
+  '</script>',
+  '',
+].join('\n');
+
+const VUE_CONFIG = [
+  "import { defineConfig } from 'vitest/config';",
+  '',
+  'export default defineConfig({',
+  '  plugins: [{',
+  "    name: 'script-only-vue',",
+  '    transform(code: string, id: string) {',
+  "      if (!id.endsWith('.vue')) return;",
+  "      const lines = code.split('\\n');",
+  "      return { code: lines.map((line) => (line.startsWith('<') ? '' : line)).join('\\n'), map: null };",
+  '    },',
+  '  }],',
+  "  test: { include: ['test/**/*.test.ts'] },",
+  '});',
+  '',
+].join('\n');
+
+const SHAPES_TEST = [
+  "import fs from 'node:fs';",
+  "import { afterAll, beforeAll, expect, it } from 'vitest';",
+  "import { asserted, coalesced, cond, defineStat, Field, host, viaGenerated } from '../src/shapes.js';",
+  "import { loadWidget } from '../src/widget.vue';",
+  "import { startServer, type TestServer } from './helpers/server.js';",
+  '',
+  'let server: TestServer;',
+  '',
+  'beforeAll(async () => {',
+  '  server = await startServer({});',
+  '  host.url = server.url;',
+  '});',
+  'afterAll(() => server.close());',
+  '',
+  "it('calls every shape', async () => {",
+  '  await cond(server.url);',
+  '  await coalesced(server.url);',
+  '  await asserted(server.url);',
+  '  await new Field().ready;',
+  '  defineStat();',
+  '  expect(await viaGenerated(loadWidget)).toBe(404);',
+  '});',
+  '',
+  "it('calls through a module it deletes', async () => {",
+  "  const file = new URL('../src/generated.ts', import.meta.url);",
+  "  fs.writeFileSync(file, 'export async function generated(url: string) {\\n  return (await fetch(`${url}/generated`)).status;\\n}\\n');",
+  '  try {',
+  "    const name = '../src/generated.js';",
+  '    const module = await import(/* @vite-ignore */ name);',
+  '    expect(await viaGenerated(module.generated)).toBe(404);',
+  '  } finally {',
+  '    fs.rmSync(file);',
+  '  }',
+  '});',
+  '',
+].join('\n');
+
+describe('call-site naming of other shapes', () => {
+  let app: SampleApp;
+  let discovery: Discovery;
+
+  beforeAll(async () => {
+    app = createSampleApp();
+    app.write('vitest.config.ts', VUE_CONFIG);
+    app.write('src/shapes.ts', SHAPES_SOURCE);
+    app.write('src/widget.vue', WIDGET_SOURCE);
+    app.write('test/shapes.test.ts', SHAPES_TEST);
+    ({ discovery } = await discover(app, 'changed-lines'));
+  }, TIMEOUT_MS);
+
+  afterAll(() => app.cleanup());
+
+  function nameAt(file: string, line: number): string | null | undefined {
+    return discovery.sites.find((site) => site.file === file && site.line === line)?.functionName;
+  }
+
+  const shape = (snippet: string) => nameAt('src/shapes.ts', app.lineOf('src/shapes.ts', snippet));
+
+  it('names a file that is gone by its stack', () => {
+    expect(discovery.status).toBe('completed');
+    expect(nameAt('src/generated.ts', 2)).toBe('generated');
+  });
+
+  it('names a file that is not JavaScript or TypeScript by its stack', () => {
+    expect(nameAt('src/widget.vue', 4)).toBe('loadWidget');
+  });
+
+  it('keeps the name the stack gives a function its source does not name', () => {
+    expect([shape('/cond`'), shape('/coalesced`'), shape('/asserted`')]).toEqual(['cond', 'coalesced', 'asserted']);
+  });
+
+  it('keeps the name of a class initializer', () => {
+    expect([shape('/field`'), shape('/static`')]).toEqual(['Field.<instance_members_initializer>', 'Stat.<static_initializer>']);
+  });
+});
+
+const QUEUE_SOURCE = [
+  'class Queue {',
+  '  readonly list: (() => Promise<unknown>)[];',
+  '  constructor(readonly task: () => Promise<unknown>) {',
+  '    this.list = [task];',
+  '  }',
+  '  run(): Promise<unknown> {',
+  '    return this.task();',
+  '  }',
+  '  first(): Promise<unknown> {',
+  '    return this.list[0]!();',
+  '  }',
+  '}',
+  '',
+  'function withContext<T>(f: () => T): T {',
+  '  return f.call({ a: 1 });',
+  '}',
+  '',
+  'export function chargeQueue(u: string): Promise<unknown> {',
+  '  return new Queue(async () => fetch(`${u}/queue`)).run();',
+  '}',
+  '',
+  'export function chargeList(u: string): Promise<unknown> {',
+  '  return new Queue(async () => fetch(`${u}/list`)).first();',
+  '}',
+  '',
+  'export function chargeContext(u: string): Promise<unknown> {',
+  '  return withContext(async () => fetch(`${u}/context`));',
+  '}',
+  '',
+  'class Base {',
+  '  load(u: string, first: boolean): Promise<unknown> {',
+  '    if (first) return fetch(`${u}/users`);',
+  '    return fetch(`${u}/orders`);',
+  '  }',
+  '}',
+  '',
+  'export class Users extends Base {}',
+  'export class Orders extends Base {}',
+  '',
+].join('\n');
+
+const QUEUE_TEST = [
+  "import { afterAll, beforeAll, it } from 'vitest';",
+  "import { chargeContext, chargeList, chargeQueue, Orders, Users } from '../src/queue.js';",
+  "import { startServer, type TestServer } from './helpers/server.js';",
+  '',
+  'let server: TestServer;',
+  '',
+  'beforeAll(async () => {',
+  '  server = await startServer({});',
+  '});',
+  'afterAll(() => server.close());',
+  '',
+  "it('charges', async () => {",
+  '  await chargeQueue(server.url);',
+  '  await chargeList(server.url);',
+  '  await chargeContext(server.url);',
+  '  await new Users().load(server.url, true);',
+  '  await new Orders().load(server.url, false);',
+  '});',
+  '',
+].join('\n');
+
+describe('call-site naming of callbacks and shared methods', () => {
+  let app: SampleApp;
+  let discovery: Discovery;
+
+  beforeAll(async () => {
+    app = createSampleApp();
+    app.write('src/queue.ts', QUEUE_SOURCE);
+    app.write('test/queue.test.ts', QUEUE_TEST);
+    ({ discovery } = await discover(app, 'changed-lines'));
+  }, TIMEOUT_MS);
+
+  afterAll(() => app.cleanup());
+
+  function named(snippet: string): [string | null | undefined, readonly string[] | undefined] {
+    const site = siteAt(discovery, app, 'src/queue.ts', snippet);
+    return [site?.functionName, site?.reachedFrom];
+  }
+
+  it.each([
+    ['this.task()', '/queue`', 'chargeQueue'],
+    ['this.list[0]()', '/list`', 'chargeList'],
+    ['f.call(obj)', '/context`', 'chargeContext'],
+  ])('names a callback run as %s after the function around it', (_, snippet, name) => {
+    expect(named(snippet)).toEqual([name, [`src/queue.ts ${name}`]]);
+  });
+
+  it('names a method two classes share after the class each site was called on', () => {
+    expect(named('/users`')).toEqual(['Users.load', ['src/queue.ts Users.load']]);
+    expect(named('/orders`')).toEqual(['Orders.load', ['src/queue.ts Orders.load']]);
+  });
+});
+
 describe('call-site discovery through a wrapper', () => {
   let app: SampleApp;
   let discovery: Discovery;

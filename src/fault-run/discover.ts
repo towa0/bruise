@@ -5,6 +5,7 @@ import { callSiteKey, projectFrames, scopedFrame, type ProjectFrame } from '../f
 import { patchedBeforeTestsReason, pristineFingerprints, type Fingerprints } from '../fault-recon/conflicts.js';
 import type { VitestNodeModule } from '../fault-recon/index.js';
 import { priorOf } from '../severity/index.js';
+import { functionNamer } from './function-names.js';
 import { hasTestFiles, NO_TEST_FILES, runInstrumented, type TestRecord } from './instrumented.js';
 import type { CallSite, Discovery, FileConflict, ReachingTest } from './types.js';
 
@@ -20,16 +21,6 @@ export interface DiscoveryRequest {
   readonly onTargetOutput?: (text: string) => void;
   /** Replaces the measured duration of a test body, which the order of a site's tests follows. */
   readonly durationOf?: (test: { readonly file: string; readonly name: string }, measuredMs: number) => number;
-}
-
-// A call inside a callback, such as a Promise executor, is named after the function around it.
-function enclosingFunctionName(frames: readonly ProjectFrame[]): string | null {
-  const file = frames[0]?.file;
-  return frames.find((frame) => frame.file === file && frame.functionName !== null)?.functionName ?? null;
-}
-
-function callerLabel(frames: readonly ProjectFrame[], from: ProjectFrame): string {
-  return functionLabel(from.file, from.line, enclosingFunctionName(frames.slice(frames.indexOf(from))));
 }
 
 interface SiteBuilder {
@@ -116,9 +107,11 @@ export async function discoverCallSites(request: DiscoveryRequest): Promise<Disc
 
   const builders = new Map<string, SiteBuilder>();
   const outOfScope = new Set<string>();
-  for (const event of run.events) {
-    if (event.type !== 'call') continue;
-    const frames = projectFrames(event.frames, targetRoot);
+  const calls = run.events.flatMap((event) =>
+    event.type === 'call' ? [{ event, frames: projectFrames(event.frames, targetRoot) }] : [],
+  );
+  const nameOf = functionNamer(targetRoot, calls.map(({ frames }) => frames));
+  for (const { event, frames } of calls) {
     const innermost = frames[0];
     if (innermost === undefined) continue;
     const key = callSiteKey(innermost);
@@ -130,7 +123,7 @@ export async function discoverCallSites(request: DiscoveryRequest): Promise<Disc
     }
     const builder = builders.get(key) ?? {
       innermost,
-      functionName: enclosingFunctionName(frames),
+      functionName: nameOf(frames, innermost),
       path: event.path,
       range: scoped.range,
       frames: new Map<string, ProjectFrame>(),
@@ -141,7 +134,7 @@ export async function discoverCallSites(request: DiscoveryRequest): Promise<Disc
     };
     builders.set(key, builder);
     for (const frame of frames) builder.frames.set(callSiteKey(frame), frame);
-    const caller = callerLabel(frames, scoped.frame);
+    const caller = functionLabel(scoped.frame.file, scoped.frame.line, nameOf(frames, scoped.frame));
     builder.callers.add(caller);
 
     const test = event.testId === null ? undefined : tests.get(event.testId);
