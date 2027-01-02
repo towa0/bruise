@@ -1236,7 +1236,7 @@ describe('baseline and inline ignores', () => {
 
   it.each([
     ['a corrupt file', '{ "version": 1, ', 'bruise-baseline.json is not valid JSON'],
-    ['an unknown version', '{ "version": 3, "entries": [] }\n', 'bruise-baseline.json has version 3; this version of bruise reads baseline version 1'],
+    ['an unknown version', '{ "version": 3, "entries": [] }\n', 'bruise-baseline.json has version 3; this version of bruise reads baseline versions 1 and 2'],
   ])('stops with a tool error on %s, before any phase runs', async (_label, content, message) => {
     const repo = changedRepo();
     repo.write(BASELINE_FILE, content);

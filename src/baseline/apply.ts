@@ -4,8 +4,8 @@ import { FINDING_FAULT_KIND, rangeForLine, type MutantRecord, type ScopeRange } 
 import type { CallSiteResult } from '../fault-run/index.js';
 import type { Finding, IgnoredFinding } from '../orchestrator/types.js';
 import { severityOf } from '../severity/index.js';
-import { entryKey, repositoryPath, targetPath, type Baseline, type BaselineEntry } from './file.js';
-import { SourceStatements } from './statement.js';
+import { entryKey, repositoryPath, targetPath, type Baseline, type BaselineEntry, type MutationEntry } from './file.js';
+import { SourceStatements, type StatementInfo } from './statement.js';
 
 export interface IgnoreInput {
   readonly targetRoot: string;
@@ -50,13 +50,22 @@ class Sources {
   }
 }
 
-function innermostHash(sources: Sources, file: string, line: number, column: number): string | null {
-  return sources.get(file)?.enclosing(line, column)[0]?.hash ?? null;
+function innermost(sources: Sources, file: string, line: number, column: number): StatementInfo | undefined {
+  return sources.get(file)?.enclosing(line, column)[0];
+}
+
+/** The file's statements with this hash, in one scope or, without one, anywhere. */
+function copies(source: SourceStatements, hash: string, scope: string | undefined): StatementInfo[] {
+  return source.all().filter((statement) => statement.hash === hash && (scope === undefined || statement.scope === scope));
 }
 
 function withStatement(finding: Finding, sources: Sources): Finding {
   if (finding.mutation === null) return finding;
-  return { ...finding, mutation: { ...finding.mutation, statement: innermostHash(sources, finding.file, finding.line, finding.column) } };
+  const source = sources.get(finding.file);
+  const statement = source?.enclosing(finding.line, finding.column)[0];
+  if (source === null || statement === undefined) return { ...finding, mutation: { ...finding.mutation, statement: null } };
+  const { hash, scope } = statement;
+  return { ...finding, mutation: { ...finding.mutation, statement: hash, scope, count: copies(source, hash, scope).length } };
 }
 
 function inlineReason(sources: Sources, finding: Finding): string | null {
@@ -113,26 +122,68 @@ function matches(entry: BaselineEntry, prefix: string, finding: Finding): boolea
   return finding.fault !== null && finding.functionName === entry.function && finding.kind === entry.kind;
 }
 
+const REVIEW = 'review these findings BEFORE running bruise baseline, which accepts them';
+
+/** Why the entry for this finding's statement no longer hides it; null when it does. */
+function refusal(entry: MutationEntry, finding: Finding, sources: Sources): string | null {
+  const source = sources.get(finding.file);
+  if (source === null || finding.mutation === null) return null;
+  if (entry.scope === undefined) {
+    const found = copies(source, entry.statement, undefined).length;
+    if (found === 1) return null;
+    return `not hidden by the baseline: its entry has no scope (version 1) and this statement appears ${found} times in the file; ${REVIEW}`;
+  }
+  const accepted = entry.count ?? 1;
+  const found = finding.mutation.count ?? 1;
+  if (found <= accepted) return null;
+  const where = entry.scope === '' ? 'top-level code' : entry.scope;
+  return `not hidden by the baseline: it accepts ${accepted} of this statement in ${where}, which now holds ${found}; ${REVIEW}`;
+}
+
+/** The entry that names a finding, and why it does not hide it; an entry of the finding's scope comes first. */
+function entryFor(
+  entries: readonly BaselineEntry[],
+  prefix: string,
+  finding: Finding,
+  sources: Sources,
+): { readonly entry: BaselineEntry | undefined; readonly note: string | null } {
+  const named = entries.filter((candidate) => matches(candidate, prefix, finding));
+  const entry =
+    named.find((candidate) => candidate.source === 'mutation' && candidate.scope === finding.mutation?.scope) ??
+    named.find((candidate) => candidate.source === 'fault' || candidate.scope === undefined);
+  return { entry, note: entry?.source === 'mutation' ? refusal(entry, finding, sources) : null };
+}
+
+function withNote(finding: Finding, note: string): Finding {
+  if (finding.mutation === null) return finding;
+  return { ...finding, message: `${finding.message}; ${note}`, mutation: { ...finding.mutation, baselineNote: note } };
+}
+
 type Verdict = 'stale' | 'not-evaluated' | 'untouched';
 
 function mutationVerdict(entry: BaselineEntry & { source: 'mutation' }, file: string, input: IgnoreInput, sources: Sources): Verdict {
   const source = sources.get(file);
   if (source === null) return 'stale';
   if (!input.mutationRanges.some((range) => range.file === file)) return 'untouched';
-  const statements = source.all().filter((statement) => statement.hash === entry.statement);
+  const statements = copies(source, entry.statement, entry.scope);
   if (statements.length === 0) return 'stale';
+  // Without a scope nothing says which copy was accepted, so no run can judge the entry.
+  if (entry.scope === undefined && statements.length > 1) return 'untouched';
   const scoped = statements.some((statement) =>
     input.mutationRanges.some((range) => range.file === file && range.startLine <= statement.endLine && range.endLine >= statement.startLine),
   );
   if (!scoped) return 'untouched';
-  const candidates = input.mutants.filter(
-    (mutant) =>
-      mutant.file === file &&
-      mutant.mutatorName === entry.mutator &&
-      mutant.replacement === entry.replacement &&
-      innermostHash(sources, file, mutant.start.line, mutant.start.column) === entry.statement,
+  const candidates = input.mutants.flatMap((mutant) => {
+    if (mutant.file !== file || mutant.mutatorName !== entry.mutator || mutant.replacement !== entry.replacement) return [];
+    const statement = innermost(sources, file, mutant.start.line, mutant.start.column);
+    const named = statement?.hash === entry.statement && (entry.scope === undefined || statement.scope === entry.scope);
+    return named ? [{ statement, status: mutant.status }] : [];
+  });
+  // A copy the run tested no such mutant in may be the one that was accepted.
+  const everyCopyTested = statements.every((copy) =>
+    candidates.some(({ statement }) => statement.startLine === copy.startLine && statement.startColumn === copy.startColumn),
   );
-  return candidates.length > 0 && candidates.every((mutant) => KILLED.has(mutant.status)) ? 'stale' : 'not-evaluated';
+  return everyCopyTested && candidates.every(({ status }) => KILLED.has(status)) ? 'stale' : 'not-evaluated';
 }
 
 function faultVerdict(entry: BaselineEntry & { source: 'fault' }, file: string, input: IgnoreInput): Verdict {
@@ -160,11 +211,12 @@ export function applyIgnores(input: IgnoreInput): IgnoreOutcome {
   for (const original of input.findings) {
     const finding = withStatement(original, sources);
     const inline = inlineReason(sources, finding);
-    const entry = entries.find((candidate) => matches(candidate, prefix, finding));
+    const { entry, note } = entryFor(entries, prefix, finding, sources);
+    // A refused entry still names code that is there, so it is neither stale nor not evaluated.
     if (entry !== undefined) matched.add(entryKey(entry));
     if (inline !== null) ignored.push({ finding, by: 'inline', reason: inline });
-    else if (entry !== undefined) ignored.push({ finding, by: 'baseline', reason: entry.reason });
-    else kept.push(finding);
+    else if (entry !== undefined && note === null) ignored.push({ finding, by: 'baseline', reason: entry.reason });
+    else kept.push(note === null ? finding : withNote(finding, note));
   }
 
   const stale: BaselineEntry[] = [];

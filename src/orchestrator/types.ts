@@ -38,6 +38,11 @@ export interface MutationDetail {
   readonly coveredBy: readonly string[];
   /** Hash of the normalized source of the innermost statement around the mutant; null when none was found. */
   readonly statement: string | null;
+  /** The named path around that statement, and how many identical ones it holds; filled in with the baseline. */
+  readonly scope?: string;
+  readonly count?: number;
+  /** Why a baseline entry for this statement does not hide the finding; also part of its message. */
+  readonly baselineNote?: string;
 }
 
 export interface FaultDetail {

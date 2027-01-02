@@ -49,6 +49,27 @@ describe('text report', () => {
     );
   });
 
+  it('keeps the note on why the baseline does not hide a grouped entry', () => {
+    const note = 'review these findings BEFORE running bruise baseline';
+    const base = mutationFinding();
+    if (base.mutation === null) throw new Error('a mutation finding has mutation detail');
+    const member = { ...base, mutation: { ...base.mutation, baselineNote: note } };
+    const group = {
+      id: 'src/discount.ts:3:3:survived',
+      file: member.file,
+      line: 3,
+      column: 7,
+      kind: 'survived' as const,
+      severity: member.severity,
+      mutators: ['EqualityOperator'],
+      example: 'orderTotal > 120',
+      range: { startLine: 3, startColumn: 7, endLine: 3, endColumn: 24 },
+      members: [member, member],
+    };
+    const text = renderText(runResult({ findings: group.members, findingGroups: [group] }));
+    expect(text.split(note)).toHaveLength(2);
+  });
+
   it('shows up to 20 findings at every level and says how many more there are', () => {
     const findings = Array.from({ length: 22 }, (_, index) => mutationFinding({ line: index + 1 }));
     for (const level of ['poke', 'prod', 'shake'] as const) {

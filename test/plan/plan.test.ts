@@ -262,7 +262,7 @@ describe('planRun', () => {
     repo.write('bruise-baseline.json', '{ "version": 7, "entries": [] }\n');
     const result = await plan(repo);
     expect(result.status).toBe('planned');
-    expect(result.runWouldFail).toBe('bruise-baseline.json has version 7; this version of bruise reads baseline version 1');
+    expect(result.runWouldFail).toBe('bruise-baseline.json has version 7; this version of bruise reads baseline versions 1 and 2');
     expect(exitCodeOfPlan(result)).toBe(0);
   });
 

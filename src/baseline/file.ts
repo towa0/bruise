@@ -4,7 +4,7 @@ import { FAULT_FINDING_KINDS, git, toPosix, type FaultFindingKind } from '../cor
 import { BruiseError } from '../orchestrator/target.js';
 
 export const BASELINE_FILE = 'bruise-baseline.json';
-export const BASELINE_VERSION = 1;
+export const BASELINE_VERSION = 2;
 
 export interface MutationEntry {
   readonly source: 'mutation';
@@ -14,6 +14,10 @@ export interface MutationEntry {
   readonly replacement: string;
   /** Hash of the normalized source of the innermost statement around the mutant. */
   readonly statement: string;
+  /** The named path around the statement; absent on a version 1 entry that has not been rewritten. */
+  readonly scope?: string;
+  /** Identical statements in the scope when accepted; absent means one. */
+  readonly count?: number;
   readonly reason: string | null;
 }
 
@@ -62,11 +66,20 @@ function onlyKeys(entry: Json, allowed: readonly string[], where: string): void 
   if (unknown.length > 0) throw new BaselineError(`${where}: unknown field ${unknown.map((key) => `"${key}"`).join(', ')}`);
 }
 
-function parseEntry(value: unknown, index: number, name: string): BaselineEntry {
+function scopeOf(entry: Json, where: string): { scope?: string; count?: number } {
+  const { scope, count } = entry;
+  if (scope !== undefined && typeof scope !== 'string') throw new BaselineError(`${where}: "scope" must be a string`);
+  if (count === undefined) return scope === undefined ? {} : { scope };
+  if (typeof count !== 'number' || !Number.isInteger(count) || count < 2) throw new BaselineError(`${where}: "count" must be a whole number above 1`);
+  if (scope === undefined) throw new BaselineError(`${where}: "count" needs a "scope"`);
+  return { scope, count };
+}
+
+function parseEntry(value: unknown, index: number, name: string, version: number): BaselineEntry {
   const where = `${name}: entry ${index + 1}`;
   if (!isObject(value)) throw new BaselineError(`${where} is not an object`);
   if (value.source === 'mutation') {
-    onlyKeys(value, ['source', 'file', 'mutator', 'replacement', 'statement', 'reason'], where);
+    onlyKeys(value, ['source', 'file', 'mutator', 'replacement', 'statement', 'reason', ...(version === 1 ? [] : ['scope', 'count'])], where);
     const replacement = value.replacement;
     if (typeof replacement !== 'string') throw new BaselineError(`${where}: "replacement" must be a string`);
     return {
@@ -75,6 +88,7 @@ function parseEntry(value: unknown, index: number, name: string): BaselineEntry 
       mutator: text(value, 'mutator', where),
       replacement,
       statement: text(value, 'statement', where),
+      ...scopeOf(value, where),
       reason: reasonOf(value, where),
     };
   }
@@ -100,17 +114,18 @@ export function parseBaseline(content: string, name: string = BASELINE_FILE): Ba
     throw new BaselineError(`${name} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (!isObject(parsed)) throw new BaselineError(`${name} must hold a JSON object`);
-  if (parsed.version !== BASELINE_VERSION) {
-    throw new BaselineError(`${name} has version ${JSON.stringify(parsed.version)}; this version of bruise reads baseline version ${BASELINE_VERSION}`);
+  const { version } = parsed;
+  if (version !== 1 && version !== BASELINE_VERSION) {
+    throw new BaselineError(`${name} has version ${JSON.stringify(version)}; this version of bruise reads baseline versions 1 and ${BASELINE_VERSION}`);
   }
   onlyKeys(parsed, ['version', 'entries'], name);
   if (!Array.isArray(parsed.entries)) throw new BaselineError(`${name}: "entries" must be an array`);
-  return parsed.entries.map((entry, index) => parseEntry(entry, index, name));
+  return parsed.entries.map((entry, index) => parseEntry(entry, index, name, version));
 }
 
 export function entryKey(entry: BaselineEntry): string {
   return entry.source === 'mutation'
-    ? JSON.stringify([entry.source, entry.file, entry.mutator, entry.replacement, entry.statement])
+    ? JSON.stringify([entry.source, entry.file, entry.mutator, entry.replacement, entry.statement, entry.scope ?? null])
     : JSON.stringify([entry.source, entry.file, entry.function, entry.kind]);
 }
 
@@ -122,7 +137,16 @@ export function serializeBaseline(entries: readonly BaselineEntry[]): string {
   const ordered = entries.toSorted((a, b) => compareText(a.file, b.file) || compareText(entryKey(a), entryKey(b)));
   const written = ordered.map((entry) =>
     entry.source === 'mutation'
-      ? { source: entry.source, file: entry.file, mutator: entry.mutator, replacement: entry.replacement, statement: entry.statement, reason: entry.reason }
+      ? {
+          source: entry.source,
+          file: entry.file,
+          mutator: entry.mutator,
+          replacement: entry.replacement,
+          statement: entry.statement,
+          scope: entry.scope,
+          count: entry.count,
+          reason: entry.reason,
+        }
       : { source: entry.source, file: entry.file, function: entry.function, kind: entry.kind, reason: entry.reason },
   );
   return `${JSON.stringify({ version: BASELINE_VERSION, entries: written }, null, 2)}\n`;

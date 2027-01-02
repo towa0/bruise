@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+Upgrading can produce new findings and exit code 1 on code that passed before.
+
+### Fixed
+
+- A baseline entry no longer hides a new survivor in an identical statement elsewhere in the file.
+
+### Changed
+
+- The baseline file is version 2: a mutation entry also holds the `scope` of its statement, and a `count` when the scope holds identical copies. bruise 0.3.x exits 2 on it.
+- A version 1 file is still read, but an entry for a statement that appears more than once in its file hides nothing. Review those findings BEFORE running `bruise baseline`, which accepts them, rewrites the file as version 2 and lists every finding that got an old reason.
+
 ## 0.3.1 (2026-12-29)
 
 ### Fixed

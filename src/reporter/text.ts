@@ -261,7 +261,8 @@ export function groupHeadline(group: FindingGroup): string {
 
 export function entryDetails({ finding, group, also }: FindingEntry): string[] {
   if (group === null) return [...findingDetails(finding), ...(also === null ? [] : [`also ${also.kind}: the same under a 429 response`])];
-  return [`mutators: ${group.mutators.join(', ')}`, `for example: ${group.example.replace(/\s+/g, ' ')}`];
+  const notes = new Set(group.members.flatMap((member) => member.mutation?.baselineNote ?? []));
+  return [`mutators: ${group.mutators.join(', ')}`, `for example: ${group.example.replace(/\s+/g, ' ')}`, ...notes];
 }
 
 function findingLines(entry: FindingEntry, rank: number): string[] {
