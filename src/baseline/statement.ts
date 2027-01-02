@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import ts from 'typescript';
 
-/** A statement, or class member, that encloses a position: its hash and where it starts and ends. */
+/** A statement, or class member, that encloses a position: its hash, its scope and where it starts and ends. */
 export interface StatementInfo {
   readonly hash: string;
+  /** The named path around the statement, such as PaymentClient.charge or app.get('/a'); empty at the top level. */
+  readonly scope: string;
   readonly startLine: number;
   readonly startColumn: number;
   readonly endLine: number;
@@ -30,12 +32,69 @@ function isAnchor(node: ts.Node): boolean {
   return (ts.isStatement(node) && !ts.isBlock(node)) || ts.isClassElement(node);
 }
 
+function literalText(node: ts.Expression): string | null {
+  if (ts.isStringLiteralLike(node)) return `'${node.text}'`;
+  return ts.isNumericLiteral(node) || ts.isRegularExpressionLiteral(node) ? node.text : null;
+}
+
+function callName(call: ts.CallExpression | ts.NewExpression): string {
+  const literal = call.arguments?.map(literalText).find((text) => text !== null);
+  return `${calleeName(call.expression)}(${literal ?? ''})`;
+}
+
+// Never the callee's source text: in a chain it holds the earlier callbacks, which change with any edit.
+function calleeName(node: ts.Expression): string {
+  if (ts.isPropertyAccessExpression(node)) return `${calleeName(node.expression)}.${node.name.text}`;
+  if (ts.isCallExpression(node) || ts.isNewExpression(node)) return callName(node);
+  if (ts.isIdentifier(node)) return node.text;
+  return node.kind === ts.SyntaxKind.ThisKeyword ? 'this' : '';
+}
+
+// A formatter may requote or unquote a name, which must not change the scope.
+function nameText(node: ts.Node, file: ts.SourceFile): string {
+  if (ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isNumericLiteral(node)) return node.text;
+  return node.getText(file).replace(/\s+/g, '').replace(/["`]/g, "'");
+}
+
+/** What an ancestor adds to the scope of a statement reached through child; null for blocks and the like. */
+function scopeSegment(node: ts.Node, child: ts.Node, file: ts.SourceFile): string | null {
+  if (ts.isCallExpression(node) || ts.isNewExpression(node)) return child === node.expression ? null : callName(node);
+  if (ts.isBinaryExpression(node)) {
+    const assigns = node.operatorToken.kind === ts.SyntaxKind.EqualsToken && child === node.right;
+    return assigns ? nameText(node.left, file) : null;
+  }
+  if (ts.isExportAssignment(node)) return 'default';
+  if (ts.isConstructorDeclaration(node)) return 'constructor';
+  if (ts.isGetAccessorDeclaration(node)) return `get ${nameText(node.name, file)}`;
+  if (ts.isSetAccessorDeclaration(node)) return `set ${nameText(node.name, file)}`;
+  const named =
+    ts.isClassLike(node) ||
+    ts.isFunctionDeclaration(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isMethodDeclaration(node) ||
+    ts.isPropertyDeclaration(node) ||
+    ts.isPropertyAssignment(node) ||
+    ts.isVariableDeclaration(node) ||
+    ts.isModuleDeclaration(node);
+  return named && node.name !== undefined ? nameText(node.name, file) : null;
+}
+
+function scopeOf(node: ts.Node, file: ts.SourceFile): string {
+  const segments: string[] = [];
+  for (let child = node; !ts.isSourceFile(child.parent); child = child.parent) {
+    const segment = scopeSegment(child.parent, child, file);
+    if (segment !== null) segments.unshift(segment);
+  }
+  return segments.join('.');
+}
+
 /** The parsed source of one file, with the statements that enclose each position. */
 export class SourceStatements {
   readonly #file: ts.SourceFile;
   readonly #printer = ts.createPrinter({ removeComments: true });
   readonly #hashes = new Map<ts.Node, string>();
   readonly #lines: readonly string[];
+  #all: readonly StatementInfo[] | null = null;
 
   constructor(fileName: string, text: string) {
     this.#file = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, scriptKind(fileName));
@@ -58,13 +117,15 @@ export class SourceStatements {
   }
 
   /** Every statement and class member in the file. */
-  all(): StatementInfo[] {
+  all(): readonly StatementInfo[] {
+    if (this.#all !== null) return this.#all;
     const found: StatementInfo[] = [];
     const visit = (node: ts.Node): void => {
       if (isAnchor(node)) found.push(this.#info(node));
       ts.forEachChild(node, visit);
     };
     ts.forEachChild(this.#file, visit);
+    this.#all = found;
     return found;
   }
 
@@ -94,6 +155,6 @@ export class SourceStatements {
     }
     const start = this.#file.getLineAndCharacterOfPosition(node.getStart(this.#file));
     const end = this.#file.getLineAndCharacterOfPosition(node.getEnd()).line + 1;
-    return { hash, startLine: start.line + 1, startColumn: start.character + 1, endLine: end };
+    return { hash, scope: scopeOf(node, this.#file), startLine: start.line + 1, startColumn: start.character + 1, endLine: end };
   }
 }

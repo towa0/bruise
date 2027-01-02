@@ -1,12 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BASELINE_FILE, parseBaseline, serializeBaseline, type BaselineEntry } from '../../src/baseline/index.js';
+import {
+  applyIgnores,
+  BASELINE_FILE,
+  loadBaseline,
+  parseBaseline,
+  serializeBaseline,
+  SourceStatements,
+  type BaselineEntry,
+  type MutationEntry,
+} from '../../src/baseline/index.js';
 import { parseCliArgs } from '../../src/cli/args.js';
 import { runCli } from '../../src/cli/run.js';
 import type { Finding, RunOptions, RunResult } from '../../src/orchestrator/index.js';
 import { severityOf } from '../../src/severity/index.js';
-import { faultFinding, mutationFinding, runResult } from '../helpers/run-fixtures.js';
+import { faultFinding, mutant, mutationFinding, runResult } from '../helpers/run-fixtures.js';
 import { createTempRepo, type TempRepo } from '../helpers/temp-repo.js';
 
 const repos: TempRepo[] = [];
@@ -26,7 +35,7 @@ function repo(): TempRepo {
 function survivor(statement: string | null, replacement = 'orderTotal > 120'): Finding {
   return mutationFinding({
     file: 'src/discount.ts',
-    mutation: { mutatorName: 'EqualityOperator', replacement, status: 'Survived', endLine: 3, endColumn: 24, coveredBy: [], statement },
+    mutation: { mutatorName: 'EqualityOperator', replacement, status: 'Survived', endLine: 3, endColumn: 24, coveredBy: [], statement, scope: '' },
   });
 }
 
@@ -36,8 +45,45 @@ const MUTATION_ENTRY: BaselineEntry = {
   mutator: 'EqualityOperator',
   replacement: 'orderTotal > 120',
   statement: 'aaaaaaaaaaaaaaaa',
+  scope: '',
   reason: null,
 };
+
+function hashOf(statement: string): string {
+  const hash = new SourceStatements('src/a.ts', statement).enclosing(1, 1)[0]?.hash;
+  if (hash === undefined) throw new Error('no statement');
+  return hash;
+}
+
+function entryFor(statement: string, overrides: Partial<MutationEntry> = {}): MutationEntry {
+  return { source: 'mutation', file: 'src/discount.ts', mutator: 'EqualityOperator', replacement: 'amount >= 0', statement: hashOf(statement), reason: null, ...overrides };
+}
+
+function functionWith(name: string, body: string): string {
+  return `export function ${name}(amount: number) {\n  ${body}\n}\n`;
+}
+
+/** A run whose baseline verdicts come from the real matching, over every line of src/discount.ts that compares amount. */
+async function checked(target: TempRepo): Promise<RunResult> {
+  const loaded = await loadBaseline(target.dir);
+  const source = target.read('src/discount.ts').split('\n');
+  const at = source.flatMap((text, index) => (text.includes('amount >') ? [{ line: index + 1, column: text.indexOf('amount >') + 1 }] : []));
+  const mutation = { mutatorName: 'EqualityOperator', replacement: 'amount >= 0', status: 'Survived', endLine: 1, endColumn: 1, coveredBy: [], statement: null } as const;
+  const outcome = applyIgnores({
+    targetRoot: target.dir,
+    baseline: loaded,
+    findings: at.map(({ line, column }) => mutationFinding({ file: 'src/discount.ts', line, column, mutation })),
+    mutants: at.map((start) => mutant({ file: 'src/discount.ts', start, replacement: 'amount >= 0' })),
+    mutationRanges: [{ file: 'src/discount.ts', startLine: 1, endLine: source.length, kind: 'changed', staticRegion: false }],
+    faultRanges: [],
+    faulted: [],
+  });
+  return runResult({
+    findings: outcome.findings,
+    ignored: outcome.ignored,
+    baseline: { file: BASELINE_FILE, present: true, entries: loaded.entries.length, stale: outcome.stale, notEvaluated: outcome.notEvaluated },
+  });
+}
 
 interface Captured {
   readonly code: number;
@@ -140,11 +186,62 @@ describe('bruise baseline', () => {
 
   it('writes nothing and exits 2 when the existing baseline cannot be read', async () => {
     const target = repo();
-    target.write(BASELINE_FILE, '{ "version": 2, "entries": [] }\n');
+    target.write(BASELINE_FILE, '{ "version": 3, "entries": [] }\n');
     const run = await baseline(['baseline', '--level', 'poke', '--cwd', target.dir], runResult({ findings: [survivor('aaaaaaaaaaaaaaaa')] }));
     expect(run.code).toBe(2);
-    expect(run.stderr).toContain('bruise: bruise-baseline.json has version 2; this version of bruise reads baseline version 1');
-    expect(target.read(BASELINE_FILE)).toBe('{ "version": 2, "entries": [] }\n');
+    expect(run.stderr).toContain('bruise: bruise-baseline.json has version 3; this version of bruise reads baseline versions 1 and 2');
+    expect(target.read(BASELINE_FILE)).toBe('{ "version": 3, "entries": [] }\n');
+  });
+
+  it('rewrites a version 1 file as version 2, copies reasons, lists them and prunes only stale entries', async () => {
+    const target = repo();
+    target.write('src/discount.ts', functionWith('refundAmount', 'return amount > 0;') + functionWith('storeCredit', 'return amount > 0;') + functionWith('bonus', 'return amount > 1;'));
+    target.write('src/other.ts', 'export const other = 1;\n');
+    const outside = entryFor('return amount > 9;', { file: 'src/other.ts', reason: 'outside' });
+    const entries = [entryFor('return amount > 0;', { reason: 'checked upstream' }), entryFor('return amount > 1;'), entryFor('return amount > 7;'), outside];
+    target.write(BASELINE_FILE, JSON.stringify({ version: 1, entries }));
+
+    const run = await baseline(['baseline', '--level', 'poke', '--prune', '--cwd', target.dir], await checked(target));
+
+    expect(JSON.parse(target.read(BASELINE_FILE))).toMatchObject({ version: 2 });
+    expect(written(target)).toHaveLength(4);
+    expect(written(target)).toEqual(
+      expect.arrayContaining([
+        outside,
+        entryFor('return amount > 0;', { scope: 'refundAmount', reason: 'checked upstream' }),
+        entryFor('return amount > 0;', { scope: 'storeCredit', reason: 'checked upstream' }),
+        entryFor('return amount > 1;', { scope: 'bonus' }),
+      ]),
+    );
+    expect(run.stdout).toContain('1 pruned');
+    expect(run.stdout).toContain('Reason copied to src/discount.ts:2 survived (EqualityOperator: amount >= 0): checked upstream');
+    expect(run.stdout).toContain('Reason copied to src/discount.ts:5 survived (EqualityOperator: amount >= 0): checked upstream');
+    expect(run.stdout).toContain('Reason copied to src/discount.ts:8 survived (EqualityOperator: amount >= 0): (no reason)');
+
+    const after = await checked(target);
+    expect(after.findings).toEqual([]);
+    const text = target.read(BASELINE_FILE);
+    await baseline(['baseline', '--level', 'poke', '--prune', '--cwd', target.dir], after);
+    expect(target.read(BASELINE_FILE)).toBe(text);
+  });
+
+  it('replaces an entry whose scope now holds more copies, keeping its reason', async () => {
+    const target = repo();
+    target.write('src/discount.ts', functionWith('refundAmount', 'return amount > 0;\n  return amount > 0;'));
+    target.write(BASELINE_FILE, serializeBaseline([entryFor('return amount > 0;', { scope: 'refundAmount', reason: 'r' })]));
+    const run = await baseline(['baseline', '--level', 'poke', '--cwd', target.dir], await checked(target));
+    expect(written(target)).toEqual([entryFor('return amount > 0;', { scope: 'refundAmount', count: 2, reason: 'r' })]);
+    expect(run.stdout).toContain('Reason copied to src/discount.ts:2 survived (EqualityOperator: amount >= 0): r');
+    expect(run.stdout).toContain('Reason copied to src/discount.ts:3 survived (EqualityOperator: amount >= 0): r');
+  });
+
+  it('migrates a unique version 1 entry although its finding is ignored', async () => {
+    const target = repo();
+    target.write('src/discount.ts', functionWith('refundAmount', 'return amount > 0;'));
+    target.write(BASELINE_FILE, JSON.stringify({ version: 1, entries: [entryFor('return amount > 0;', { reason: 'u' })] }));
+    const run = await baseline(['baseline', '--level', 'poke', '--cwd', target.dir], await checked(target));
+    expect(written(target)).toEqual([entryFor('return amount > 0;', { scope: 'refundAmount', reason: 'u' })]);
+    expect(run.stdout).toContain('Reason copied to src/discount.ts:2 survived (EqualityOperator: amount >= 0): u');
   });
 });
 

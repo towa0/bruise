@@ -7,6 +7,7 @@ import {
   serializeBaseline,
   type Baseline,
   type BaselineEntry,
+  type MutationEntry,
 } from '../baseline/index.js';
 import type { FaultFindingKind } from '../core/index.js';
 import { BruiseError, EXIT_CLEAN, EXIT_INCONCLUSIVE, type Finding, type RunOptions, type RunResult } from '../orchestrator/index.js';
@@ -34,11 +35,25 @@ function toEntry(finding: Finding, prefix: string): Converted {
   const file = repositoryPath(prefix, finding.file);
   if (finding.kind === 'invalid-ignore') return { problem: `${where}, an ignore comment needs a reason, not a baseline entry` };
   if (finding.mutation !== null) {
-    const { mutatorName, replacement, statement } = finding.mutation;
-    if (statement === null) return { problem: `${where}, no enclosing statement was found` };
-    return { entry: { source: 'mutation', file, mutator: mutatorName, replacement, statement, reason: null } };
+    const { mutatorName, replacement, statement, scope, count = 1 } = finding.mutation;
+    if (statement === null || scope === undefined) return { problem: `${where}, no enclosing statement was found` };
+    return { entry: { source: 'mutation', file, mutator: mutatorName, replacement, statement, scope, ...(count > 1 ? { count } : {}), reason: null } };
   }
   return { entry: { source: 'fault', file, function: finding.functionName, kind: finding.kind as FaultFindingKind, reason: null } };
+}
+
+/** The old entry a mutation entry takes over from: the one of its scope, else one without a scope. */
+function predecessor(entries: readonly BaselineEntry[], next: BaselineEntry): MutationEntry | undefined {
+  if (next.source !== 'mutation') return undefined;
+  const same = entries.filter(
+    (entry): entry is MutationEntry =>
+      entry.source === 'mutation' &&
+      entry.file === next.file &&
+      entry.mutator === next.mutator &&
+      entry.replacement === next.replacement &&
+      entry.statement === next.statement,
+  );
+  return same.find((entry) => entry.scope === next.scope) ?? same.find((entry) => entry.scope === undefined);
 }
 
 /** Runs the check and writes its findings to the baseline, keeping what is there and its reasons. */
@@ -70,28 +85,45 @@ export async function runBaseline(
   }
 
   const stale = new Set((result.baseline?.stale ?? []).map(entryKey));
-  const kept = baseline.entries.filter((entry) => !(options.prune && stale.has(entryKey(entry))));
-  const known = new Set(kept.map(entryKey));
-  const added: BaselineEntry[] = [];
+  const current = baseline.entries.filter((entry) => !(options.prune && stale.has(entryKey(entry))));
+  const known = new Set(current.map(entryKey));
+  const added = new Map<string, BaselineEntry>();
+  const replaced = new Set<BaselineEntry>();
+  const copied: string[] = [];
   const problems: string[] = [];
-  for (const finding of result.findings) {
+  // An ignored finding adds nothing, but the entry that hides it may still need its scope.
+  const found = [
+    ...result.findings.map((finding) => ({ finding, reported: true })),
+    ...result.ignored.map(({ finding }) => ({ finding, reported: false })),
+  ];
+  for (const { finding, reported } of found) {
     const converted = toEntry(finding, baseline.prefix);
     if ('problem' in converted) {
-      problems.push(converted.problem);
+      if (reported) problems.push(converted.problem);
       continue;
     }
-    const key = entryKey(converted.entry);
-    if (known.has(key)) continue;
-    known.add(key);
-    added.push(converted.entry);
+    const { entry } = converted;
+    const key = entryKey(entry);
+    const old = predecessor(current, entry);
+    if (old === undefined) {
+      if (reported && !known.has(key)) added.set(key, entry);
+      continue;
+    }
+    if (old.scope !== undefined && (old.count ?? 1) >= (finding.mutation?.count ?? 1)) continue;
+    replaced.add(old);
+    added.set(key, { ...entry, reason: old.reason });
+    const mutant = `${finding.mutation?.mutatorName ?? ''}: ${finding.mutation?.replacement.replace(/\s+/g, ' ') ?? ''}`;
+    copied.push(`Reason copied to ${finding.file}:${finding.line} ${finding.kind} (${mutant}): ${old.reason ?? '(no reason)'}`);
   }
 
-  const entries = [...kept, ...added];
+  const kept = current.filter((entry) => !replaced.has(entry));
+  const entries = [...kept, ...added.values()];
   fs.writeFileSync(baseline.path, serializeBaseline(entries));
-  const pruned = baseline.entries.length - kept.length;
+  const pruned = baseline.entries.length - current.length;
   const lines = [
     '',
-    `Wrote ${BASELINE_FILE}: ${entryCount(entries.length)}, ${added.length} added, ${kept.length} kept, ${pruned} pruned`,
+    `Wrote ${BASELINE_FILE}: ${entryCount(entries.length)}, ${added.size} added, ${kept.length} kept, ${pruned} pruned`,
+    ...copied,
     ...problems.map((problem) => `Not written: ${problem}`),
   ];
   if (!options.prune && stale.size > 0) {

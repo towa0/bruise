@@ -106,7 +106,7 @@ Some findings are accepted on purpose: an equivalent mutant that no test can kil
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "entries": [
     {
       "source": "mutation",
@@ -114,6 +114,7 @@ Some findings are accepted on purpose: an equivalent mutant that no test can kil
       "mutator": "EqualityOperator",
       "replacement": "orderTotal > 120",
       "statement": "3f9c0d1e2a4b5c6d",
+      "scope": "discountPercent",
       "reason": "equivalent: totals are whole multiples of 50"
     },
     { "source": "fault", "file": "src/telemetry.ts", "function": "trackEvent", "kind": "fire-and-forget", "reason": null }
@@ -122,13 +123,27 @@ Some findings are accepted on purpose: an equivalent mutant that no test can kil
 ```
 
 - A mutation entry names the file from the repository root, the mutator, the replacement, and a hash of the innermost statement around the mutant. Before hashing, the statement is printed without comments, whitespace and trailing commas, so edits elsewhere in the file, moved lines and reformatting do not invalidate the entry. A change to the statement itself does.
+- `scope` is the named path around that statement: classes, objects, methods, functions and namespaces, as in `PaymentClient.charge` or `api.card.charge`. A call with a callback is named by its callee and first literal argument, so `app.get('/a')` and `app.post('/a')` differ. Requoting or unquoting a name does not change it. It is empty for top-level code; blocks such as `if` are not part of it.
+- `count` is the number of identical statements in that scope when the entry was written, and is only written above 1. The entry hides the finding while the scope holds no more than that many. When it holds more, every copy is reported, and the message says why.
 - A fault entry names the file, the function the call is made from (`null` for an anonymous function) and the finding kind.
 - `reason` is optional; add one by hand. Running `bruise baseline` again keeps every entry and its reason, and adds the new findings.
-- A file that is not valid JSON, has a version other than 1, or holds an entry bruise does not understand, such as an unknown field, is a tool error (exit 2) for `run` and for `baseline`. It is never skipped.
+- A file that is not valid JSON, has a version other than 1 or 2, or holds an entry bruise does not understand, such as an unknown field, is a tool error (exit 2) for `run` and for `baseline`. It is never skipped.
+
+Known limits of mutation entries:
+
+- Renaming a function, class, object or route brings its findings back once.
+- Deleting an accepted copy of a statement and adding an identical one in the same scope stays hidden.
+
+Upgrading from a version 1 file (written by bruise 0.3.x):
+
+- It is still read. An entry for a statement that appears once in its file keeps working. An entry for a statement that appears more than once hides nothing, and the findings say so. The same holds for an entry without a `scope` in a version 2 file.
+- Review those findings BEFORE running `bruise baseline`, because that command accepts them.
+- `bruise baseline` rewrites the file as version 2, gives each entry it covers a `scope`, copies the old reason and lists every finding that got one. Entries for code outside the run stay without a `scope` until a run covers them.
+- bruise 0.3.x cannot read a version 2 file and exits 2.
 
 Entries that matched nothing are reported, never as an error:
 
-- Stale: the entry no longer matches anything in scope. A mutation entry is stale when its file is gone, when its statement no longer exists in a file in scope, or when its mutant was killed. A fault entry is stale when its function's call was faulted again and got another verdict. `bruise baseline --prune` removes stale entries, and nothing else.
+- Stale: the entry no longer matches anything in scope. A mutation entry is stale when its file is gone, when its statement no longer exists in its scope (anywhere in the file, for an entry without one) in a file in scope, or when its mutant was killed in every copy of the statement the entry can stand for. While a run has not tested one of those copies, the entry is kept. An entry without a scope whose statement appears more than once is neither stale nor not evaluated as long as it appears. A fault entry is stale when its function's call was faulted again and got another verdict. `bruise baseline --prune` removes stale entries, and nothing else.
 - Not evaluated: the entry's statement is in scope, but its mutant was not tested or not generated at this level, so the run cannot tell. These are listed and kept.
 
 An entry for code outside the scope is left alone.
@@ -385,7 +400,7 @@ Finding: {
 }
 Item: { source, file, line: number | null, reason, faultKind: string | null }
 BaselineEntry:
-  { source: "mutation", file, mutator, replacement, statement, reason: string | null }
+  { source: "mutation", file, mutator, replacement, statement, reason: string | null }  // no scope or count in the report
   | { source: "fault", file, function: string | null, kind, reason: string | null }
 ```
 

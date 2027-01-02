@@ -55,15 +55,26 @@ describe('parseBaseline', () => {
     const text = serializeBaseline([FAULT, MUTATION]);
     expect(parseBaseline(text)).toEqual([MUTATION, FAULT]);
     expect(text.endsWith('\n')).toBe(true);
-    expect(JSON.parse(text)).toMatchObject({ version: 1 });
+    expect(JSON.parse(text)).toMatchObject({ version: 2 });
+  });
+
+  it('round-trips a scope and a count, and an entry that still has neither', () => {
+    const scoped = { ...MUTATION, scope: 'PaymentClient.charge', count: 2 };
+    const topLevel = { ...MUTATION, scope: '' };
+    expect(parseBaseline(serializeBaseline([scoped, topLevel, MUTATION]))).toEqual(expect.arrayContaining([scoped, topLevel, MUTATION]));
   });
 
   it.each([
     ['{ not json', /bruise-baseline\.json is not valid JSON: /],
     ['[]', /bruise-baseline\.json must hold a JSON object/],
-    [baselineText({ entries: [] }), /has version undefined; this version of bruise reads baseline version 1/],
-    [baselineText({ version: 2, entries: [] }), /has version 2; this version of bruise reads baseline version 1/],
-    [baselineText({ version: '1', entries: [] }), /has version "1"; this version of bruise reads baseline version 1/],
+    [baselineText({ entries: [] }), /has version undefined; this version of bruise reads baseline versions 1 and 2/],
+    [baselineText({ version: 3, entries: [] }), /has version 3; this version of bruise reads baseline versions 1 and 2/],
+    [baselineText({ version: '1', entries: [] }), /has version "1"; this version of bruise reads baseline versions 1 and 2/],
+    [baselineText({ version: 1, entries: [{ ...MUTATION, scope: 'a' }] }), /entry 1: unknown field "scope"/],
+    [baselineText({ version: 1, entries: [{ ...MUTATION, count: 2 }] }), /entry 1: unknown field "count"/],
+    [baselineText({ version: 2, entries: [{ ...MUTATION, scope: 3 }] }), /entry 1: "scope" must be a string/],
+    [baselineText({ version: 2, entries: [{ ...MUTATION, scope: 'a', count: 1 }] }), /entry 1: "count" must be a whole number above 1/],
+    [baselineText({ version: 2, entries: [{ ...MUTATION, count: 2 }] }), /entry 1: "count" needs a "scope"/],
     [baselineText({ version: 1 }), /"entries" must be an array/],
     [baselineText({ version: 1, entries: [], extra: true }), /unknown field "extra"/],
     [baselineText({ version: 1, entries: ['x'] }), /entry 1 is not an object/],
@@ -103,6 +114,6 @@ describe('loadBaseline', () => {
   it('fails on an unknown version instead of ignoring it', async () => {
     const target = repo();
     target.write(BASELINE_FILE, baselineText({ version: 9, entries: [] }));
-    await expect(loadBaseline(target.dir)).rejects.toThrow('has version 9; this version of bruise reads baseline version 1');
+    await expect(loadBaseline(target.dir)).rejects.toThrow('has version 9; this version of bruise reads baseline versions 1 and 2');
   });
 });
