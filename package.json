@@ -1,7 +1,7 @@
 {
   "name": "bruise",
-  "version": "0.3.1",
-  "description": "Find the soft spots in your tests. Measures whether a TypeScript project's tests catch bugs in the code a branch changed, and whether the outgoing calls that code makes survive a dependency that hangs, answers with an error or a malformed body, or refuses the connection.",
+  "version": "0.4.0",
+  "description": "Your tests pass. What happens when the API returns 429, hangs, or sends broken JSON? Fault and mutation testing for the code your branch changed.",
   "keywords": [
     "mutation-testing",
     "fault-injection",

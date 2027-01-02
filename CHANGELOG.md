@@ -1,15 +1,27 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2027-01-02)
 
 Upgrading can produce new findings and exit code 1 on code that passed before.
+
+### Upgrade note: fault entries in `bruise-baseline.json`
+
+A fault finding you accepted with 0.3.x can be reported again:
+
+- the old entry matches more than one call with that function name in that file. It hides none of them;
+- the function name changed, because a call is now named after the function that contains it and not after a helper that runs it as a callback. The old entry matches nothing;
+- the file later gains a second call under that name.
+
+An old entry that matches exactly one call, counting only the calls the run discovered, keeps hiding it.
+
+What to do: run `bruise run` and review what is reported. Only then run `bruise baseline`, because it accepts those findings. It writes the file as version 2, which bruise 0.3.x cannot read. It keeps an old entry it rewrote, marked `"rewritten": true`, which never hides anything again; a call it covered that the run did not reach is reported, with the old reason, when a later run reaches it, and `bruise baseline` accepts it with that reason. Remove old entries by hand once you no longer need their reasons.
 
 ### Fixed
 
 - Removing a work folder that another process briefly holds is now retried instead of failing at once with EBUSY.
 - When Stryker's initial test run errors, the reason now ends with the first line of the cause, such as the module that could not be found.
 - A baseline entry no longer hides a new survivor in an identical statement elsewhere in the file.
-- A fault finding is named after the function that contains the call, not after a helper that runs it as a callback. Some function names change, so a fault baseline entry saved under an old name no longer matches and that finding is reported once more; add it again with `bruise baseline` and remove the old entry by hand. Renamed fault entries are reported once more.
+- A fault finding is named after the function that contains the call, not after a helper that runs it as a callback. Some function names change; see the upgrade note.
 - A fault baseline entry no longer hides a new call with the same function name and finding kind. An entry now names the statement around the call; an older entry that matches more than one call hides nothing, so review those findings BEFORE running `bruise baseline`.
 
 ### Changed
